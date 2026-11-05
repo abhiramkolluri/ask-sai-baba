@@ -684,6 +684,21 @@ def grade_passages_by_id(query: str, passage_specs, limit: int = 10, return_trac
     if not ids:
         return _finish([])
 
+    # A repeated question re-sends the same candidates, so the judge's work is
+    # reusable (see cache.py). Same replay convention as search_browse: the trace
+    # is tagged `cached` so its timings aren't read as a live run.
+    verify_args = (query, [(pid, facet_by_id[pid]) for pid in ids], limit, return_trace)
+    cached = cache.get_verify(*verify_args)
+    if cached is not None:
+        if return_trace and isinstance(cached, tuple) and len(cached) == 2:
+            results, cached_trace = cached
+            return results, {**cached_trace, "cached": True}
+        return cached
+
+    # The grader's failure signals land in its trace dict, so collect them even
+    # when the caller asked for no trace.
+    grading = grade_meta if grade_meta is not None else {}
+
     with StageTimer(trace, "total"):
         with StageTimer(trace, "retrieval"):
             by_id = fetch_passages_by_ids(ids)
@@ -703,8 +718,20 @@ def grade_passages_by_id(query: str, passage_specs, limit: int = 10, return_trac
             return _finish([])
 
         with StageTimer(trace, "grading"):
-            graded = grade_and_quote_passages(query, passages, trace_out=grade_meta)
-        return _finish(aggregate_to_discourses(graded, limit))
+            graded = grade_and_quote_passages(query, passages, trace_out=grading)
+        value = _finish(aggregate_to_discourses(graded, limit))
+
+    # Cache only a clean, complete grade. A grader outage falls back to reranker
+    # sentences and a failed batch drops its passages as "unverified" — caching
+    # either would replay a degraded answer to every later asker. An honest empty
+    # result is not cached either, matching search_browse's never-cache-a-failure
+    # rule, since from here it is indistinguishable from a transient miss.
+    degraded = grading.get("fallback") or any(
+        r.get("reason") == "unverified" for r in grading.get("rejected_passages", []))
+    results_only = value[0] if trace is not None else value
+    if results_only and not degraded and len(passages) == len(ids):
+        cache.put_verify(*verify_args, value)
+    return value
 
 
 def search(user_query: str, collection=None) -> List[Dict[str, Any]]:

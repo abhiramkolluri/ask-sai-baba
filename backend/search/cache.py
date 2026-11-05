@@ -69,7 +69,48 @@ def put(query, history, exact_phrase, allow_empty, return_trace, defer_grading, 
     if not SEMANTIC_CACHE_ENABLED:
         return
     k = _key(query, history, exact_phrase, allow_empty, return_trace, defer_grading, scope)
+    _store(k, value)
+
+
+def _store(k, value):
     _cache[k] = value
     _cache.move_to_end(k)
     while len(_cache) > SEMANTIC_CACHE_SIZE:
         _cache.popitem(last=False)
+
+
+# /search/verify entries. The search cache above already makes a repeated
+# question's phase 1 free, but phase 2 — the judge, ~95% of per-question model
+# spend — was still paid in full on every repeat. A repeat asks phase 2 to grade
+# the very same (passage, facet) pairs phase 1 handed back, so that list, in
+# order, plus the question is the whole input to the grader.
+#
+# Facets are part of the key, not just ids: a passage is judged against the
+# facet that surfaced it, so the same id under a different facet is a different
+# verdict. Order is kept because it is phase 1's relevance order, which the
+# aggregated result preserves. Entries share the search cache's LRU and size cap.
+
+def _verify_key(query, passage_specs, limit, return_trace):
+    norm = " ".join((query or "").lower().split())
+    return ("verify", norm, tuple(passage_specs), int(limit), bool(return_trace))
+
+
+def get_verify(query, passage_specs, limit, return_trace):
+    """Return the cached /search/verify value, or None on miss/disabled.
+
+    `passage_specs` is the ordered list of ``(passage_id, facet)`` pairs.
+    """
+    if not SEMANTIC_CACHE_ENABLED:
+        return None
+    k = _verify_key(query, passage_specs, limit, return_trace)
+    if k not in _cache:
+        return None
+    _cache.move_to_end(k)
+    return _cache[k]
+
+
+def put_verify(query, passage_specs, limit, return_trace, value):
+    """Store a computed /search/verify value. Callers must only pass clean runs."""
+    if not SEMANTIC_CACHE_ENABLED:
+        return
+    _store(_verify_key(query, passage_specs, limit, return_trace), value)
