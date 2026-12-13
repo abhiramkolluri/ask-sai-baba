@@ -84,6 +84,51 @@ def _ensure_props(collection, props):
                 continue
             raise
 
+def _key(name):
+    """An exact-match key property (ids, emails, enums)."""
+    return wcd.Property(name=name, data_type=wcd.DataType.TEXT,
+                        tokenization=wcd.Tokenization.FIELD, skip_vectorization=True)
+
+def _text(name):
+    return wcd.Property(name=name, data_type=wcd.DataType.TEXT, skip_vectorization=True)
+
+def _date(name):
+    return wcd.Property(name=name, data_type=wcd.DataType.DATE)
+
+# Study groups (see groups.py). Not vectorized: these are app records, not
+# corpus, and must never trigger embedding calls.
+STUDY_GROUP_COLLECTIONS = {
+    "StudyGroup": [_text("name"), _text("description"), _key("owner_email"),
+                   _date("created_at"), _date("last_activity_at")],
+    "GroupMember": [_key("group_id"), _key("user_email"), _key("username"),
+                    _text("display_name"), _key("role"), _key("status"),
+                    _key("invited_by"), _date("created_at")],
+    "GroupDiscourse": [_key("group_id"), _key("article_uuid"), _text("title"),
+                       _text("content_preview"), _key("link"), _text("collection_name"),
+                       _key("added_by"), _text("added_by_name"), _date("added_at")],
+    "GroupAnnotation": [_key("group_id"), _key("group_discourse_id"), _text("text"),
+                        _text("comment"), _key("author_email"), _text("author_name"),
+                        _date("created_at"), _date("updated_at"), _key("edited_by"),
+                        _text("edited_by_name")],
+    "GroupThread": [_key("group_id"), _text("title"), _text("messages_json"),
+                    _key("added_by"), _text("added_by_name"), _date("added_at")],
+    "GroupActivity": [_key("group_id"), _key("actor_email"), _text("actor_name"),
+                      _key("action"), _key("target_type"), _key("target_id"),
+                      _text("summary"), _date("created_at")],
+}
+
+def _init_study_group_schema(client):
+    for name, props in STUDY_GROUP_COLLECTIONS.items():
+        if not client.collections.exists(name):
+            client.collections.create(
+                name=name,
+                vectorizer_config=wcd.Configure.Vectorizer.none(),
+                properties=props,
+            )
+            print(f"Created collection '{name}'")
+        else:
+            _ensure_props(client.collections.get(name), props)
+
 def init_schema():
     client = get_client()
     if not client:
@@ -282,6 +327,16 @@ def init_schema():
                 ]
             )
             print("Created collection 'PasswordResetToken'")
+
+        # Usernames (study-group invites). FIELD tokenization so equal() is
+        # an exact match, not a word-token match.
+        if client.collections.exists("UserAccount"):
+            _ensure_props(client.collections.get("UserAccount"), [
+                wcd.Property(name="username", data_type=wcd.DataType.TEXT,
+                             tokenization=wcd.Tokenization.FIELD),
+            ])
+
+        _init_study_group_schema(client)
 
     except Exception as e:
         print(f"Error initializing schema: {e}")

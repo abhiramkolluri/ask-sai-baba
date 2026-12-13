@@ -719,11 +719,6 @@ paths:
         required: true
         schema:
           type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
   /chats/{id}/{id2}/messages:
     post:
       summary: Add Message To Thread
@@ -761,6 +756,736 @@ paths:
           application/json:
             schema:
               type: object
+  /users/me:
+    get:
+      summary: Get Me
+      description: Endpoint structure for /users/me
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+  /users/me/username:
+    put:
+      summary: Set My Username
+      description: Endpoint structure for /users/me/username
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /users/username-available:
+    get:
+      summary: Username Available
+      description: Endpoint structure for /users/username-available
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+  /users/lookup:
+    get:
+      summary: Lookup User
+      description: Endpoint structure for /users/lookup
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+  /groups:
+    get:
+      summary: List Groups
+      description: Endpoint structure for /groups
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+    post:
+      summary: Create Group
+      description: Endpoint structure for /groups
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /groups/{id}:
+    get:
+      summary: Get Group
+      description: Endpoint structure for /groups/{group_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Update Group
+      description: Endpoint structure for /groups/{group_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+    delete:
+      summary: Delete Group
+      description: Endpoint structure for /groups/{group_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/invites:
+    post:
+      summary: Invite To Group
+      description: Endpoint structure for /groups/{group_id}/invites
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /groups/{id}/invites/accept:
+    post:
+      summary: Accept Group Invite
+      description: Endpoint structure for /groups/{group_id}/invites/accept
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/invites/decline:
+    post:
+      summary: Decline Group Invite
+      description: Endpoint structure for /groups/{group_id}/invites/decline
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/members/{id2}:
+    delete:
+      summary: Remove Group Member
+      description: Endpoint structure for /groups/{group_id}/members/{member_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/discourses:
+    get:
+      summary: List Group Discourses
+      description: Endpoint structure for /groups/{group_id}/discourses
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Add Group Discourse
+      description: Endpoint structure for /groups/{group_id}/discourses
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /groups/{id}/discourses/{id2}:
+    get:
+      summary: Get Group Discourse
+      description: Endpoint structure for /groups/{group_id}/discourses/{gd_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete Group Discourse
+      description: Endpoint structure for /groups/{group_id}/discourses/{gd_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/discourses/{id2}/annotations:
+    get:
+      summary: List Group Annotations
+      description: Endpoint structure for /groups/{group_id}/discourses/{gd_id}/annotations
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Add Group Annotation
+      description: Endpoint structure for /groups/{group_id}/discourses/{gd_id}/annotations
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /groups/{id}/annotations/{id2}:
+    put:
+      summary: Update Group Annotation
+      description: Endpoint structure for /groups/{group_id}/annotations/{ann_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+    delete:
+      summary: Delete Group Annotation
+      description: Endpoint structure for /groups/{group_id}/annotations/{ann_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/threads:
+    get:
+      summary: List Group Threads
+      description: Endpoint structure for /groups/{group_id}/threads
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Add Group Thread
+      description: Endpoint structure for /groups/{group_id}/threads
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+  /groups/{id}/threads/{id2}:
+    get:
+      summary: Get Group Thread
+      description: Endpoint structure for /groups/{group_id}/threads/{gt_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete Group Thread
+      description: Endpoint structure for /groups/{group_id}/threads/{gt_id}
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id2
+        in: path
+        required: true
+        schema:
+          type: string
+  /groups/{id}/activity:
+    get:
+      summary: Group Activity
+      description: Endpoint structure for /groups/{group_id}/activity
+      responses:
+        '400':
+          description: Bad Request
+        '500':
+          description: Server Error
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resource Not Found
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
   /conversation/clear:
     post:
       summary: Clear Conversation

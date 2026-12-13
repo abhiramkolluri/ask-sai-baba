@@ -110,6 +110,18 @@ eb deploy <env>                 # asv-dev (staging) or asv-prod (production)
 
 **Critical coupling: routes and the API Gateway must stay in sync.** Whenever you add, remove, or change a `@app.route` path, you must regenerate the OpenAPI spec and redeploy the gateway, or the new route will 404 through API Gateway even though EB serves it. `infra/generate_openapi.py` derives `infra/openapi.json` **and** `infra/openapi.yaml` from the Flask routes (never hand-edit either — regenerate); `sync_gateway.sh` diffs it against `openapi.json.prev`, runs CDK (`infra/cdk/`), then promotes the spec to `.prev`. Watch for sibling path-variable conflicts in API Gateway (e.g. `/chats/<user_email>` vs `/chats/<thread_id>` — same position, different names collide; recent commits normalized these).
 
+## Study groups & usernames
+
+`groups.py` holds all study-group logic behind a five-method storage interface (`WeaviateRepo`: insert/update/delete/get/find); `app.py` routes under `/groups/*` and `/users/*` are thin adapters, and `GroupError` maps to the HTTP status via `@app.errorhandler`. Collections: `StudyGroup`, `GroupMember` (status invited|active|declined|left|removed), `GroupDiscourse`, `GroupAnnotation` (**one row per highlight/comment** — not a JSON array, so concurrent members don't overwrite each other), `GroupThread`, `GroupActivity`. All are created with `Vectorizer.none()` and FIELD-tokenized key properties (`weaviate_client.py::STUDY_GROUP_COLLECTIONS`).
+
+- Content is **copied** into a group (from a saved discourse, a single highlight, or a chat thread the caller owns); personal records are never moved or changed.
+- Every group route 404s for non-members (`require_active_member`), so group ids can't be probed. Any active member may edit or delete any annotation; `edited_by` and the activity feed record who.
+- `UserAccount.username` (FIELD, lowercase, `^[a-z0-9_.]{3,20}$`). Google sign-in now upserts a `UserAccount` row (`_record_google_user`) — before this, Google users had none and couldn't be invited.
+- `WeaviateRepo.find` re-checks equality in Python, because older properties such as `UserAccount.email` are word-tokenized and `equal()` on them is a token-bag match.
+- Tests: `venv/bin/python evals/test_groups.py` (in-memory repo, no network).
+
+**Chat route authorization** now uses the token's email, never the path or body (`/chats/<email>` GET/POST and `/chats/<thread_id>` PUT/DELETE used to trust the request). `GET /chats/<x>` dispatches to the thread lookup when `x` has no `@`, because Flask registers both GET rules as one.
+
 ## Repository layout
 
 Only what the running app imports lives at the backend root. Everything else is
