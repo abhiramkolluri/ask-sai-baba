@@ -35,6 +35,7 @@ from persistence import (
     clear_conversation_memory,
 )
 from chat import handle_user_query
+from groups import Groups, GroupError, WeaviateRepo, normalise_username, USERNAME_RE
 
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -93,6 +94,18 @@ except Exception as e:
     print(f"Migration warning (non-fatal): {e}")
 
 weaviate_client = get_client()
+
+groups_api = Groups(WeaviateRepo(get_client))
+
+
+def _record_google_user(user):
+    """Google sign-in never wrote a UserAccount row, so Google users couldn't
+    be found to invite. Best-effort: a failure here must not block sign-in."""
+    try:
+        groups_api.ensure_user(user["email"], user.get("first_name", ""),
+                               user.get("last_name", ""), provider="google")
+    except Exception as e:
+        print(f"Could not record Google user: {e}")
 
 print("Checking vector store health...")
 vector_store_healthy = check_vector_store_health()
@@ -343,9 +356,10 @@ def google_callback():
         "auth_provider": "google",
     }
 
-    user_encoded = quote(json.dumps(user))
     if not user.get("email"):
         return redirect(f"{frontend_signin}?error=no_email")
+    _record_google_user(user)
+    user_encoded = quote(json.dumps(user))
 
     session_token = jwt.encode({
         'email': user['email'],
@@ -377,6 +391,8 @@ def google_login():
         "picture": idinfo.get("picture", ""),
         "auth_provider": "google",
     }
+    if user.get("email"):
+        _record_google_user(user)
 
     session_token = jwt.encode({
         'email': user['email'],
@@ -396,7 +412,11 @@ def register():
     last_name = request.json.get('last_name') if request.is_json else request.form.get('last_name')
     email = request.json.get('email') if request.is_json else request.form.get('email')
     password = request.json.get('password') if request.is_json else request.form.get('password')
+    raw_username = request.json.get('username') if request.is_json else request.form.get('username')
+    username = normalise_username(raw_username) if raw_username else None
 
+    if username and not USERNAME_RE.match(username):
+        return jsonify({'error': "Usernames are 3-20 characters: lowercase letters, numbers, '_' and '.'."}), 400
     if not first_name:
         return jsonify({'error': 'First Name is required'}), 400
     if not last_name:
@@ -418,6 +438,8 @@ def register():
         )
         if existing.objects:
             return jsonify({'message': 'User already exists'}), 409
+        if username and groups_api.username_taken(username):
+            return jsonify({'error': 'That username is taken.'}), 409
 
         password_hash = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
         users_col.data.insert(properties={
@@ -426,7 +448,8 @@ def register():
             "email": email,
             "password_hash": password_hash,
             "auth_provider": "manual",
-            "created_at": datetime.now()
+            "created_at": datetime.now(),
+            **({"username": username} if username else {}),
         })
 
         return jsonify({'message': 'User registered successfully'}), 201
@@ -968,6 +991,49 @@ def get_article(id):
         return jsonify({'error': 'ID parameter is missing'}), 400
 
 # Saved Discourses Endpoints
+def _saved_bookmarked(props, highlights):
+    """Rows saved before `bookmarked` was stored have no flag. A row with no
+    highlights can only exist because it was bookmarked (highlight-only rows
+    are deleted when emptied), so treat those as bookmarked."""
+    flag = props.get("bookmarked")
+    if flag is None or flag == "":
+        return not highlights
+    # Stored as the strings "true"/"false" (the property was created as TEXT).
+    return flag is True or str(flag).lower() == "true"
+
+
+def _saved_discourse_json(obj_uuid, props):
+    highlights_raw = props.get("highlights_json", "[]")
+    try:
+        highlights = json.loads(highlights_raw) if highlights_raw else []
+    except (json.JSONDecodeError, TypeError):
+        highlights = []
+    saved_at = props.get("saved_at") or datetime.now()
+    title = props.get("title", "")
+    link = props.get("link", "")
+    collection_name = props.get("collection_name", "")
+    content_preview = props.get("content_preview", "")
+    return {
+        "id": str(obj_uuid),
+        "article_uuid": props.get("article_uuid", ""),
+        "title": title,
+        "content_preview": content_preview,
+        "link": link,
+        "collection_name": collection_name,
+        "question_context": props.get("question_context", "") or "",
+        "bookmarked": _saved_bookmarked(props, highlights),
+        "saved_at": saved_at.isoformat() if hasattr(saved_at, "isoformat") else saved_at,
+        # Nested discourse object for frontend compatibility
+        "discourse": {
+            "title": title,
+            "content": content_preview,
+            "source_url": link,
+            "source_citation": collection_name,
+            "highlights": highlights,
+        },
+    }
+
+
 @app.route('/saved-discourses/<user_email>', methods=['GET'])
 @require_auth
 def get_saved_discourses(user_email):
@@ -985,36 +1051,7 @@ def get_saved_discourses(user_email):
             sort=Sort.by_property("saved_at", ascending=False)
         )
 
-        results = []
-        for obj in response.objects:
-            title = obj.properties.get("title", "")
-            content_preview = obj.properties.get("content_preview", "")
-            link = obj.properties.get("link", "")
-            collection_name = obj.properties.get("collection_name", "")
-            highlights_raw = obj.properties.get("highlights_json", "[]")
-            try:
-                highlights = json.loads(highlights_raw) if highlights_raw else []
-            except (json.JSONDecodeError, TypeError):
-                highlights = []
-            results.append({
-                "id": str(obj.uuid),
-                "article_uuid": obj.properties.get("article_uuid", ""),
-                "title": title,
-                "content_preview": content_preview,
-                "link": link,
-                "collection_name": collection_name,
-                "question_context": obj.properties.get("question_context", ""),
-                "saved_at": obj.properties.get("saved_at", datetime.now()).isoformat(),
-                # Include nested discourse object for frontend compatibility
-                "discourse": {
-                    "title": title,
-                    "content": content_preview,
-                    "source_url": link,
-                    "source_citation": collection_name,
-                    "highlights": highlights
-                }
-            })
-
+        results = [_saved_discourse_json(obj.uuid, obj.properties) for obj in response.objects]
         return jsonify(results), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1042,6 +1079,9 @@ def create_saved_discourse(user_email):
         collection_name = data.get('collection_name') or discourse.get('source_citation', '')
         question_context = data.get('question_context', '')
         highlights = data.get('highlights') or discourse.get('highlights', [])
+        # The frontend has always sent `bookmarked`, but it was never stored, so
+        # bookmarks did not survive a reload.
+        bookmarked = bool(data.get('bookmarked', not highlights))
 
         if not title:
             return jsonify({'error': 'title is required'}), 400
@@ -1059,7 +1099,8 @@ def create_saved_discourse(user_email):
             "collection_name": collection_name,
             "question_context": question_context,
             "saved_at": now,
-            "highlights_json": json.dumps(highlights)
+            "highlights_json": json.dumps(highlights),
+            "bookmarked": "true" if bookmarked else "false",
         })
 
         return jsonify({
@@ -1071,6 +1112,7 @@ def create_saved_discourse(user_email):
             "link": source_url,
             "collection_name": collection_name,
             "question_context": question_context,
+            "bookmarked": bookmarked,
             "saved_at": now.isoformat(),
             # Include nested discourse object for frontend compatibility
             "discourse": {
@@ -1114,11 +1156,26 @@ def update_saved_discourse(user_email, discourse_id):
         update_props = {}
         if 'highlights' in data:
             update_props['highlights_json'] = json.dumps(data['highlights'])
+        if 'bookmarked' in data:
+            update_props['bookmarked'] = "true" if data['bookmarked'] in (True, "true") else "false"
+        if 'question_context' in data:
+            update_props['question_context'] = data['question_context'] or ''
 
         if update_props:
+            # Pin the current effective flag before a highlights-only edit, so
+            # emptying a legacy (flagless) row's highlights can't flip it.
+            if 'bookmarked' not in update_props and obj.properties.get('bookmarked') is None:
+                try:
+                    current = json.loads(obj.properties.get('highlights_json') or '[]')
+                except (TypeError, ValueError):
+                    current = []
+                update_props['bookmarked'] = "true" if _saved_bookmarked(obj.properties, current) else "false"
             saved_col.data.update(uuid=uuid_obj, properties=update_props)
 
-        return jsonify({'message': 'Discourse updated successfully'}), 200
+        # Return the updated record: the frontend maps this response into its
+        # state, and the old {'message': ...} body became an empty phantom entry.
+        merged = {**obj.properties, **update_props}
+        return jsonify(_saved_discourse_json(uuid_obj, merged)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -1152,10 +1209,14 @@ def delete_saved_discourse(user_email, discourse_id):
 @app.route('/chats/<user_email>', methods=['GET'])
 @require_auth
 def get_user_chats(user_email):
+    # Flask registers GET /chats/<user_email> and GET /chats/<thread_id> as the
+    # same rule, so every GET lands here; a value without '@' is a thread id.
+    if '@' not in (user_email or ''):
+        return get_chat_thread(user_email)
     try:
-        request_user_email = user_email
-        if not request_user_email or '@' not in request_user_email:
-            return jsonify({'error': 'Invalid user email'}), 400
+        request_user_email = get_user_email_from_request()
+        if not request_user_email or request_user_email != user_email:
+            return jsonify({'error': 'Unauthorized access'}), 403
 
         client = get_client()
         chat_threads = client.collections.get("ChatThread")
@@ -1220,12 +1281,13 @@ def get_chat_thread(thread_id):
 def create_chat_thread(user_email):
     try:
         data = request.json
-        request_user_email = data.get('user_email') if data else None
-
-        if not request_user_email:
-            return jsonify({'error': 'User email required in request body'}), 400
-
-        if request_user_email != user_email:
+        # Trust the token, not the body: the body's user_email was the only
+        # check, so anyone signed in could create threads for anyone.
+        request_user_email = get_user_email_from_request()
+        if not request_user_email or request_user_email != user_email:
+            return jsonify({'error': 'Unauthorized access'}), 403
+        body_email = data.get('user_email') if data else None
+        if body_email and body_email != user_email:
             return jsonify({'error': 'Unauthorized access'}), 403
 
         if not data or 'title' not in data:
@@ -1302,10 +1364,12 @@ def add_message_to_thread(user_email, thread_id):
 @require_auth
 def update_chat_thread(thread_id):
     try:
-        data = request.json
-        user_email = data.get('user_email')
+        data = request.json or {}
+        # Owner comes from the token; the body's user_email is not proof of
+        # anything (anyone who knew an owner's email could edit their thread).
+        user_email = get_user_email_from_request()
         if not user_email:
-            return jsonify({'error': 'User email required'}), 400
+            return jsonify({'error': 'Authentication required'}), 401
 
         client = get_client()
         chat_threads = client.collections.get("ChatThread")
@@ -1332,11 +1396,9 @@ def update_chat_thread(thread_id):
 @require_auth
 def delete_chat_thread(thread_id):
     try:
-        data = request.json
-        user_email = data.get('user_email')
-
+        user_email = get_user_email_from_request()
         if not user_email:
-            return jsonify({'error': 'User email required'}), 400
+            return jsonify({'error': 'Authentication required'}), 401
 
         client = get_client()
         chat_threads = client.collections.get("ChatThread")
@@ -1352,6 +1414,205 @@ def delete_chat_thread(thread_id):
         return jsonify({'message': 'Chat thread deleted successfully'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+# ---------------------------------------------------------------------------
+# Users & study groups (logic in groups.py)
+# ---------------------------------------------------------------------------
+
+@app.errorhandler(GroupError)
+def handle_group_error(e):
+    return jsonify({'error': e.message}), e.status
+
+
+def _caller():
+    email = get_user_email_from_request()
+    if not email:
+        raise GroupError(401, 'Authentication required')
+    return email
+
+
+@app.route('/users/me', methods=['GET'])
+@require_auth
+def get_me():
+    email = _caller()
+    user = groups_api.ensure_user(email)
+    return jsonify(groups_api.public_profile(user, include_email=True)), 200
+
+
+@app.route('/users/me/username', methods=['PUT'])
+@require_auth
+def set_my_username():
+    data = request.json or {}
+    user = groups_api.set_username(_caller(), data.get('username'),
+                                   data.get('first_name', ''), data.get('last_name', ''))
+    return jsonify(groups_api.public_profile(user, include_email=True)), 200
+
+
+@app.route('/users/username-available', methods=['GET'])
+@require_auth
+def username_available():
+    username = normalise_username(request.args.get('username'))
+    if not USERNAME_RE.match(username):
+        return jsonify({'available': False, 'reason': 'invalid'}), 200
+    taken = groups_api.username_taken(username, by_email=_caller())
+    return jsonify({'available': not taken, 'reason': 'taken' if taken else None}), 200
+
+
+@app.route('/users/lookup', methods=['GET'])
+@require_auth
+def lookup_user():
+    _caller()
+    user = groups_api.lookup_user(request.args.get('q'))
+    if not user:
+        return jsonify({'error': "There's no Ask Sai Vidya user with that username or email."}), 404
+    return jsonify(groups_api.public_profile(user)), 200
+
+
+@app.route('/groups', methods=['GET'])
+@require_auth
+def list_groups():
+    return jsonify(groups_api.list_for(_caller())), 200
+
+
+@app.route('/groups', methods=['POST'])
+@require_auth
+def create_group():
+    data = request.json or {}
+    return jsonify(groups_api.create(_caller(), data.get('name'), data.get('description', ''))), 201
+
+
+@app.route('/groups/<group_id>', methods=['GET'])
+@require_auth
+def get_group(group_id):
+    return jsonify(groups_api.detail(group_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>', methods=['PUT'])
+@require_auth
+def update_group(group_id):
+    data = request.json or {}
+    return jsonify(groups_api.update(group_id, _caller(), data.get('name'), data.get('description'))), 200
+
+
+@app.route('/groups/<group_id>', methods=['DELETE'])
+@require_auth
+def delete_group(group_id):
+    groups_api.delete(group_id, _caller())
+    return jsonify({'message': 'Study group deleted'}), 200
+
+
+@app.route('/groups/<group_id>/invites', methods=['POST'])
+@require_auth
+def invite_to_group(group_id):
+    data = request.json or {}
+    query = data.get('username') or data.get('email') or data.get('q')
+    return jsonify(groups_api.invite(group_id, _caller(), query)), 201
+
+
+@app.route('/groups/<group_id>/invites/accept', methods=['POST'])
+@require_auth
+def accept_group_invite(group_id):
+    return jsonify(groups_api.respond(group_id, _caller(), accept=True)), 200
+
+
+@app.route('/groups/<group_id>/invites/decline', methods=['POST'])
+@require_auth
+def decline_group_invite(group_id):
+    groups_api.respond(group_id, _caller(), accept=False)
+    return jsonify({'message': 'Invitation declined'}), 200
+
+
+@app.route('/groups/<group_id>/members/<member_id>', methods=['DELETE'])
+@require_auth
+def remove_group_member(group_id, member_id):
+    groups_api.remove_member(group_id, _caller(), member_id)
+    return jsonify({'message': 'Member removed'}), 200
+
+
+@app.route('/groups/<group_id>/discourses', methods=['GET'])
+@require_auth
+def list_group_discourses(group_id):
+    return jsonify(groups_api.list_discourses(group_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/discourses', methods=['POST'])
+@require_auth
+def add_group_discourse(group_id):
+    return jsonify(groups_api.add_discourse(group_id, _caller(), request.json or {})), 201
+
+
+@app.route('/groups/<group_id>/discourses/<gd_id>', methods=['GET'])
+@require_auth
+def get_group_discourse(group_id, gd_id):
+    return jsonify(groups_api.get_discourse(group_id, gd_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/discourses/<gd_id>', methods=['DELETE'])
+@require_auth
+def delete_group_discourse(group_id, gd_id):
+    groups_api.delete_discourse(group_id, gd_id, _caller())
+    return jsonify({'message': 'Removed from group'}), 200
+
+
+@app.route('/groups/<group_id>/discourses/<gd_id>/annotations', methods=['GET'])
+@require_auth
+def list_group_annotations(group_id, gd_id):
+    return jsonify(groups_api.list_annotations(group_id, gd_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/discourses/<gd_id>/annotations', methods=['POST'])
+@require_auth
+def add_group_annotation(group_id, gd_id):
+    data = request.json or {}
+    return jsonify(groups_api.add_annotation(group_id, gd_id, _caller(),
+                                             data.get('text'), data.get('comment'))), 201
+
+
+@app.route('/groups/<group_id>/annotations/<ann_id>', methods=['PUT'])
+@require_auth
+def update_group_annotation(group_id, ann_id):
+    data = request.json or {}
+    return jsonify(groups_api.update_annotation(group_id, ann_id, _caller(), data.get('comment'))), 200
+
+
+@app.route('/groups/<group_id>/annotations/<ann_id>', methods=['DELETE'])
+@require_auth
+def delete_group_annotation(group_id, ann_id):
+    groups_api.delete_annotation(group_id, ann_id, _caller())
+    return jsonify({'message': 'Annotation deleted'}), 200
+
+
+@app.route('/groups/<group_id>/threads', methods=['GET'])
+@require_auth
+def list_group_threads(group_id):
+    return jsonify(groups_api.list_threads(group_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/threads', methods=['POST'])
+@require_auth
+def add_group_thread(group_id):
+    data = request.json or {}
+    return jsonify(groups_api.add_thread(group_id, _caller(), data.get('thread_id'))), 201
+
+
+@app.route('/groups/<group_id>/threads/<gt_id>', methods=['GET'])
+@require_auth
+def get_group_thread(group_id, gt_id):
+    return jsonify(groups_api.get_thread(group_id, gt_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/threads/<gt_id>', methods=['DELETE'])
+@require_auth
+def delete_group_thread(group_id, gt_id):
+    groups_api.delete_thread(group_id, gt_id, _caller())
+    return jsonify({'message': 'Removed from group'}), 200
+
+
+@app.route('/groups/<group_id>/activity', methods=['GET'])
+@require_auth
+def group_activity(group_id):
+    return jsonify(groups_api.activity(group_id, _caller(), request.args.get('since'))), 200
+
 
 @app.route('/conversation/clear', methods=['POST'])
 def clear_conversation():

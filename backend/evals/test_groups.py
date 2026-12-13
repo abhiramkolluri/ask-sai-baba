@@ -1,0 +1,176 @@
+"""Study groups logic (groups.py) against an in-memory repo. No network.
+
+    venv/bin/python evals/test_groups.py
+"""
+import json
+import os
+import sys
+import uuid
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from groups import Groups, GroupError  # noqa: E402
+
+fails = []
+
+
+def check(name, cond):
+    print(("PASS " if cond else "FAIL ") + name)
+    if not cond:
+        fails.append(name)
+
+
+class FakeRepo:
+    def __init__(self):
+        self.data = {}
+
+    def insert(self, coll, props):
+        oid = str(uuid.uuid4())
+        self.data.setdefault(coll, {})[oid] = {k: v for k, v in props.items() if k != "id"}
+        return oid
+
+    def update(self, coll, oid, props):
+        self.data[coll][oid].update(props)
+
+    def delete(self, coll, oid):
+        self.data[coll].pop(oid, None)
+
+    def get(self, coll, oid):
+        row = self.data.get(coll, {}).get(oid)
+        return {"id": oid, **row} if row else None
+
+    def find(self, coll, sort_desc=None, limit=1000, **eq):
+        rows = [{"id": k, **v} for k, v in self.data.get(coll, {}).items()
+                if all(v.get(a) == b for a, b in eq.items())]
+        if sort_desc:
+            rows.sort(key=lambda r: r.get(sort_desc), reverse=True)
+        return rows[:limit]
+
+
+def raises(fn, status):
+    try:
+        fn()
+    except GroupError as e:
+        return e.status == status
+    return False
+
+
+repo = FakeRepo()
+g = Groups(repo)
+A, B, C = "alice@example.com", "bob@example.com", "carol@example.com"
+for email, first in ((A, "Alice"), (B, "Bob"), (C, "Carol")):
+    g.ensure_user(email, first, "Test", provider="manual")
+
+# --- usernames ---------------------------------------------------------------
+g.set_username(A, "Alice_1")
+check("username is normalised to lowercase", g.get_user(A)["username"] == "alice_1")
+check("invalid username rejected", raises(lambda: g.set_username(B, "x"), 400))
+check("taken username rejected", raises(lambda: g.set_username(B, "alice_1"), 409))
+g.set_username(B, "bob")
+check("lookup by username", g.lookup_user("@bob")["email"] == B)
+check("lookup by email", g.lookup_user(C)["email"] == C)
+check("lookup miss", g.lookup_user("nobody") is None)
+before = len(repo.data["UserAccount"])
+g.ensure_user("dave@example.com", "Dave", "", provider="google")
+g.ensure_user("dave@example.com", "Dave", "", provider="google")
+check("ensure_user creates once (Google users become findable)",
+      len(repo.data["UserAccount"]) == before + 1)
+
+# --- groups & membership -----------------------------------------------------
+grp = g.create(A, "Gita study")
+gid = grp["id"]
+check("creator is active owner", grp["role"] == "owner" and grp["status"] == "active")
+check("empty name rejected", raises(lambda: g.create(A, "  "), 400))
+check("non-member gets 404 on detail", raises(lambda: g.detail(gid, B), 404))
+check("non-member can't invite", raises(lambda: g.invite(gid, B, C), 404))
+
+inv = g.invite(gid, A, "bob")
+check("invite by username", inv["status"] == "invited" and inv["email"] == B)
+check("duplicate invite rejected", raises(lambda: g.invite(gid, A, "bob"), 409))
+check("invite unknown user is 404", raises(lambda: g.invite(gid, A, "ghost"), 404))
+check("invitee sees pending invite", [i["id"] for i in g.list_for(B)["invites"]] == [gid])
+check("invitee can't read before accepting", raises(lambda: g.list_discourses(gid, B), 404))
+g.respond(gid, B, accept=True)
+check("accepted invite makes member", g.list_for(B)["groups"][0]["id"] == gid)
+
+g.invite(gid, A, C)  # by email
+g.respond(gid, C, accept=False)
+check("declined invite isn't a member", raises(lambda: g.list_discourses(gid, C), 404))
+check("declined user can be re-invited", g.invite(gid, A, C)["status"] == "invited")
+
+check("member can't rename", raises(lambda: g.update(gid, B, name="x"), 403))
+check("member can't delete group", raises(lambda: g.delete(gid, B), 403))
+
+# --- discourses & annotations -----------------------------------------------
+saved_id = repo.insert("SavedDiscourse", {
+    "user_email": A, "article_uuid": "art-1", "title": 'Love "Prema Vahini"',
+    "content_preview": "...", "link": "/blog/art-1", "collection_name": "Prema Vahini",
+    "highlights_json": json.dumps([
+        {"id": "1", "text": "Love is God", "comment": None, "timestamp": "t"},
+        {"id": "2", "text": "Live in love", "comment": "key line", "timestamp": "t"},
+    ]),
+})
+check("can't copy someone else's saved discourse",
+      raises(lambda: g.add_discourse(gid, B, {"saved_discourse_id": saved_id}), 404))
+gd = g.add_discourse(gid, A, {"saved_discourse_id": saved_id})
+check("copying a saved discourse brings its highlights", gd["annotation_count"] == 2)
+check("personal saved discourse untouched",
+      len(json.loads(repo.get("SavedDiscourse", saved_id)["highlights_json"])) == 2)
+again = g.add_discourse(gid, B, {"article_uuid": "art-1", "title": "Love", "link": "/blog/art-1",
+                                 "annotations": [{"text": "Love is God"},
+                                                 {"text": "Serve all", "comment": "Bob's note"}]})
+check("same discourse isn't duplicated", again["already_in_group"] and again["id"] == gd["id"])
+check("only new annotations added", again["annotations_added"] == 1)
+check("one discourse listed", len(g.list_discourses(gid, A)) == 1)
+
+anns = g.list_annotations(gid, gd["id"], B)
+alice_comment = next(a for a in anns if a["comment"] == "key line")
+edited = g.update_annotation(gid, alice_comment["id"], B, "key line (Bob agrees)")
+check("another member can edit a comment",
+      edited["comment"] == "key line (Bob agrees)" and edited["edited_by_name"] == "Bob Test")
+new = g.add_annotation(gid, gd["id"], B, "Duty is God", "")
+check("plain highlight has no comment", new["comment"] is None)
+cmt = g.add_annotation(gid, gd["id"], A, "Truth is God", "discuss Sunday")
+check("comment annotation keeps its comment", cmt["comment"] == "discuss Sunday")
+g.delete_annotation(gid, cmt["id"], A)
+g.delete_annotation(gid, new["id"], A)
+check("member can delete an annotation", len(g.list_annotations(gid, gd["id"], A)) == 3)
+check("annotation from another group is 404",
+      raises(lambda: g.update_annotation(g.create(B, "Other")["id"], alice_comment["id"], B, "x"), 404))
+check("member can't remove a discourse someone else added",
+      raises(lambda: g.delete_discourse(gid, gd["id"], B), 403))
+
+# --- threads -------------------------------------------------------------------
+tid = repo.insert("ChatThread", {"user_email": A, "title": "What is dharma?",
+                                 "messages_json": json.dumps([{"question": "q", "reply": "r"}])})
+check("can't copy someone else's thread", raises(lambda: g.add_thread(gid, B, tid), 404))
+gt = g.add_thread(gid, A, tid)
+check("thread copied", gt["message_count"] == 1)
+check("member reads copied thread", g.get_thread(gid, gt["id"], B)["messages"][0]["question"] == "q")
+
+# --- activity --------------------------------------------------------------------
+acts = g.activity(gid, B)["activity"]
+actions = {a["action"] for a in acts}
+for expected in ("created_group", "invited", "joined", "declined", "added_discourse",
+                 "added_annotations", "edited_comment", "added_comment", "added_highlight", "deleted_annotation",
+                 "added_thread"):
+    check(f"activity logged: {expected}", expected in actions)
+latest = acts[0]["created_at"]
+check("activity since filter", g.activity(gid, B, since=latest)["activity"] == [])
+check("activity bumps last_activity_at", g.list_for(A)["groups"][0]["last_activity_at"] >= latest)
+
+# --- leaving & deleting ------------------------------------------------------------
+owner_member = g.detail(gid, A)["member_id"]
+check("owner can't leave", raises(lambda: g.remove_member(gid, A, owner_member), 409))
+bob_member = g.detail(gid, B)["member_id"]
+check("member can't remove others", raises(lambda: g.remove_member(gid, B, owner_member), 403))
+g.remove_member(gid, B, bob_member)
+check("member can leave", raises(lambda: g.detail(gid, B), 404))
+g.delete(gid, A)
+check("delete cascades", all(not any(r.get("group_id") == gid for r in repo.data.get(c, {}).values())
+                             for c in ("GroupMember", "GroupDiscourse", "GroupAnnotation",
+                                       "GroupThread", "GroupActivity")))
+check("deleted group is 404", raises(lambda: g.detail(gid, A), 404))
+
+print(f"\n{len(fails)} failure(s)")
+sys.exit(1 if fails else 0)
