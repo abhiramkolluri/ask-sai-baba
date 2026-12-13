@@ -328,6 +328,16 @@ def init_schema():
             )
             print("Created collection 'PasswordResetToken'")
 
+        # Bookmarks and the question a discourse was saved from. Both were
+        # sent by the frontend but never declared (question_context was being
+        # autoschema'd; bookmarked was silently dropped).
+        if client.collections.exists("SavedDiscourse"):
+            _ensure_props(client.collections.get("SavedDiscourse"), [
+                # TEXT "true"/"false": the prod property already exists as TEXT.
+                wcd.Property(name="bookmarked", data_type=wcd.DataType.TEXT),
+                wcd.Property(name="question_context", data_type=wcd.DataType.TEXT),
+            ])
+
         # Usernames (study-group invites). FIELD tokenization so equal() is
         # an exact match, not a word-token match.
         if client.collections.exists("UserAccount"):

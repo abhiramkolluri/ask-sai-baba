@@ -991,6 +991,49 @@ def get_article(id):
         return jsonify({'error': 'ID parameter is missing'}), 400
 
 # Saved Discourses Endpoints
+def _saved_bookmarked(props, highlights):
+    """Rows saved before `bookmarked` was stored have no flag. A row with no
+    highlights can only exist because it was bookmarked (highlight-only rows
+    are deleted when emptied), so treat those as bookmarked."""
+    flag = props.get("bookmarked")
+    if flag is None or flag == "":
+        return not highlights
+    # Stored as the strings "true"/"false" (the property was created as TEXT).
+    return flag is True or str(flag).lower() == "true"
+
+
+def _saved_discourse_json(obj_uuid, props):
+    highlights_raw = props.get("highlights_json", "[]")
+    try:
+        highlights = json.loads(highlights_raw) if highlights_raw else []
+    except (json.JSONDecodeError, TypeError):
+        highlights = []
+    saved_at = props.get("saved_at") or datetime.now()
+    title = props.get("title", "")
+    link = props.get("link", "")
+    collection_name = props.get("collection_name", "")
+    content_preview = props.get("content_preview", "")
+    return {
+        "id": str(obj_uuid),
+        "article_uuid": props.get("article_uuid", ""),
+        "title": title,
+        "content_preview": content_preview,
+        "link": link,
+        "collection_name": collection_name,
+        "question_context": props.get("question_context", "") or "",
+        "bookmarked": _saved_bookmarked(props, highlights),
+        "saved_at": saved_at.isoformat() if hasattr(saved_at, "isoformat") else saved_at,
+        # Nested discourse object for frontend compatibility
+        "discourse": {
+            "title": title,
+            "content": content_preview,
+            "source_url": link,
+            "source_citation": collection_name,
+            "highlights": highlights,
+        },
+    }
+
+
 @app.route('/saved-discourses/<user_email>', methods=['GET'])
 @require_auth
 def get_saved_discourses(user_email):
@@ -1008,36 +1051,7 @@ def get_saved_discourses(user_email):
             sort=Sort.by_property("saved_at", ascending=False)
         )
 
-        results = []
-        for obj in response.objects:
-            title = obj.properties.get("title", "")
-            content_preview = obj.properties.get("content_preview", "")
-            link = obj.properties.get("link", "")
-            collection_name = obj.properties.get("collection_name", "")
-            highlights_raw = obj.properties.get("highlights_json", "[]")
-            try:
-                highlights = json.loads(highlights_raw) if highlights_raw else []
-            except (json.JSONDecodeError, TypeError):
-                highlights = []
-            results.append({
-                "id": str(obj.uuid),
-                "article_uuid": obj.properties.get("article_uuid", ""),
-                "title": title,
-                "content_preview": content_preview,
-                "link": link,
-                "collection_name": collection_name,
-                "question_context": obj.properties.get("question_context", ""),
-                "saved_at": obj.properties.get("saved_at", datetime.now()).isoformat(),
-                # Include nested discourse object for frontend compatibility
-                "discourse": {
-                    "title": title,
-                    "content": content_preview,
-                    "source_url": link,
-                    "source_citation": collection_name,
-                    "highlights": highlights
-                }
-            })
-
+        results = [_saved_discourse_json(obj.uuid, obj.properties) for obj in response.objects]
         return jsonify(results), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1065,6 +1079,9 @@ def create_saved_discourse(user_email):
         collection_name = data.get('collection_name') or discourse.get('source_citation', '')
         question_context = data.get('question_context', '')
         highlights = data.get('highlights') or discourse.get('highlights', [])
+        # The frontend has always sent `bookmarked`, but it was never stored, so
+        # bookmarks did not survive a reload.
+        bookmarked = bool(data.get('bookmarked', not highlights))
 
         if not title:
             return jsonify({'error': 'title is required'}), 400
@@ -1082,7 +1099,8 @@ def create_saved_discourse(user_email):
             "collection_name": collection_name,
             "question_context": question_context,
             "saved_at": now,
-            "highlights_json": json.dumps(highlights)
+            "highlights_json": json.dumps(highlights),
+            "bookmarked": "true" if bookmarked else "false",
         })
 
         return jsonify({
@@ -1094,6 +1112,7 @@ def create_saved_discourse(user_email):
             "link": source_url,
             "collection_name": collection_name,
             "question_context": question_context,
+            "bookmarked": bookmarked,
             "saved_at": now.isoformat(),
             # Include nested discourse object for frontend compatibility
             "discourse": {
@@ -1137,11 +1156,26 @@ def update_saved_discourse(user_email, discourse_id):
         update_props = {}
         if 'highlights' in data:
             update_props['highlights_json'] = json.dumps(data['highlights'])
+        if 'bookmarked' in data:
+            update_props['bookmarked'] = "true" if data['bookmarked'] in (True, "true") else "false"
+        if 'question_context' in data:
+            update_props['question_context'] = data['question_context'] or ''
 
         if update_props:
+            # Pin the current effective flag before a highlights-only edit, so
+            # emptying a legacy (flagless) row's highlights can't flip it.
+            if 'bookmarked' not in update_props and obj.properties.get('bookmarked') is None:
+                try:
+                    current = json.loads(obj.properties.get('highlights_json') or '[]')
+                except (TypeError, ValueError):
+                    current = []
+                update_props['bookmarked'] = "true" if _saved_bookmarked(obj.properties, current) else "false"
             saved_col.data.update(uuid=uuid_obj, properties=update_props)
 
-        return jsonify({'message': 'Discourse updated successfully'}), 200
+        # Return the updated record: the frontend maps this response into its
+        # state, and the old {'message': ...} body became an empty phantom entry.
+        merged = {**obj.properties, **update_props}
+        return jsonify(_saved_discourse_json(uuid_obj, merged)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
