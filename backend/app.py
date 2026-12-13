@@ -95,7 +95,7 @@ except Exception as e:
 
 weaviate_client = get_client()
 
-groups_api = Groups(WeaviateRepo(get_client))
+groups_api = Groups(WeaviateRepo(get_client), on_invite=lambda *a: send_group_invite_email(*a))
 
 
 def _record_google_user(user):
@@ -234,6 +234,85 @@ def send_reset_email(email, token):
     except Exception as e:
         app.logger.error(f"Error sending password reset email: {e}")
         return False
+
+def _public_frontend_url():
+    """Base URL for links in emails. FRONTEND_URL's first entry may be a local
+    dev origin, so prefer an explicit FRONTEND_PUBLIC_URL, then the
+    asksaividya.com entry, then any non-local entry, then the production site."""
+    explicit = os.getenv("FRONTEND_PUBLIC_URL")
+    if explicit:
+        return explicit.rstrip('/')
+    public = [u for u in frontend_urls if u and 'localhost' not in u and '127.0.0.1' not in u]
+    for url in public:
+        if 'asksaividya.com' in url:
+            return url.rstrip('/')
+    return public[0].rstrip('/') if public else "https://asksaividya.com"
+
+
+def _group_invite_message(to_email, group, inviter, invitee):
+    """Build the invite email. Group names and display names are user input,
+    so everything interpolated into the HTML is escaped."""
+    from html import escape
+    inviter_name = Groups.display_name(inviter)
+    invitee_name = Groups.display_name(invitee)
+    group_name = (group.get("name") or "a study group").strip()
+    description = (group.get("description") or "").strip()
+    link = f"{_public_frontend_url()}/home?tab=groups"
+    text = (
+        f"Hello {invitee_name},\n\n"
+        f"{inviter_name} invited you to join the study group \"{group_name}\" on Ask Sai Vidya.\n"
+        + (f"\n{description}\n" if description else "")
+        + f"\nOpen Study Groups to join or decline: {link}\n\n"
+        "You're receiving this because someone added your Ask Sai Vidya account to a study group.\n"
+    )
+    desc_html = (
+        f'<p style="color:#555;font-style:italic;margin:0 0 16px;">{escape(description)}</p>' if description else ""
+    )
+    html = f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+        <div style="max-width: 560px; margin: 0 auto; padding: 24px;">
+          <h2 style="color: #BC5B01; margin-top: 0;">You're invited to a study group</h2>
+          <p>Hello {escape(invitee_name)},</p>
+          <p><strong>{escape(inviter_name)}</strong> invited you to join
+             <strong>{escape(group_name)}</strong> on Ask Sai Vidya, to read discourses
+             together and share highlights and comments.</p>
+          {desc_html}
+          <p style="margin: 24px 0;">
+            <a href="{escape(link, quote=True)}" style="background-color: #BC5B01; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px;">
+              View invitation
+            </a>
+          </p>
+          <p style="font-size: 13px; color: #777;">You can join or decline from Study Groups in the left sidebar.
+             You're receiving this because someone added your Ask Sai Vidya account to a study group.</p>
+        </div>
+      </body>
+    </html>
+    """
+    subject = f"{inviter_name} invited you to \"{group_name}\" on Ask Sai Vidya"
+    return subject, text, html
+
+
+def send_group_invite_email(to_email, group, inviter, invitee):
+    """Email a new study-group invitee. Runs in a background thread so a slow
+    or failing SMTP server never delays or fails the invite itself."""
+    if not app.config.get('MAIL_USERNAME') or not app.config.get('MAIL_PASSWORD'):
+        app.logger.warning("Group invite email skipped: MAIL_USERNAME/MAIL_PASSWORD not set")
+        return False
+    subject, text, html = _group_invite_message(to_email, group, inviter, invitee)
+
+    def _send():
+        with app.app_context():
+            try:
+                mail.send(Message(subject=subject, recipients=[to_email], body=text, html=html))
+                app.logger.info("Group invite email sent for group %s", group.get("id"))
+            except Exception as e:  # noqa: BLE001
+                app.logger.error(f"Error sending group invite email: {e}")
+
+    import threading
+    threading.Thread(target=_send, daemon=True).start()
+    return True
+
 
 def _parse_datetime(value):
     if isinstance(value, datetime):

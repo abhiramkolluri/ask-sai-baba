@@ -56,7 +56,9 @@ def raises(fn, status):
 
 
 repo = FakeRepo()
-g = Groups(repo)
+sent = []  # (to_email, group name, inviter email, invitee email) per invite notification
+g = Groups(repo, on_invite=lambda to, grp, inviter, invitee: sent.append(
+    (to, grp.get("name"), inviter.get("email"), invitee.get("email"))))
 A, B, C = "alice@example.com", "bob@example.com", "carol@example.com"
 for email, first in ((A, "Alice"), (B, "Bob"), (C, "Carol")):
     g.ensure_user(email, first, "Test", provider="manual")
@@ -97,6 +99,15 @@ g.invite(gid, A, C)  # by email
 g.respond(gid, C, accept=False)
 check("declined invite isn't a member", raises(lambda: g.list_discourses(gid, C), 404))
 check("declined user can be re-invited", g.invite(gid, A, C)["status"] == "invited")
+check("each invite notifies the invitee by their account email",
+      [x[0] for x in sent] == [B, C, C] and all(x[2] == A for x in sent) and sent[0][3] == B)
+check("rejected invites send nothing", len(sent) == 3)
+
+def _boom(*a):
+    raise RuntimeError("smtp down")
+g_fail = Groups(repo, on_invite=_boom)
+check("a failing notification doesn't fail the invite",
+      g_fail.invite(gid, A, "dave@example.com")["status"] == "invited")
 
 check("member can't rename", raises(lambda: g.update(gid, B, name="x"), 403))
 check("member can't delete group", raises(lambda: g.delete(gid, B), 403))
