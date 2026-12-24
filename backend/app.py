@@ -35,6 +35,7 @@ from persistence import (
     clear_conversation_memory,
 )
 from chat import handle_user_query
+from group_files import FileStore, GroupFiles
 from groups import Groups, GroupError, WeaviateRepo, normalise_username, USERNAME_RE
 
 from google.oauth2 import id_token
@@ -96,6 +97,7 @@ except Exception as e:
 weaviate_client = get_client()
 
 groups_api = Groups(WeaviateRepo(get_client), on_invite=lambda *a: send_group_invite_email(*a))
+group_files = GroupFiles(groups_api, FileStore())
 
 
 def _record_google_user(user):
@@ -1590,6 +1592,7 @@ def update_group(group_id):
 @require_auth
 def delete_group(group_id):
     groups_api.delete(group_id, _caller())
+    group_files.purge(group_id)
     return jsonify({'message': 'Study group deleted'}), 200
 
 
@@ -1698,6 +1701,67 @@ def get_group_thread(group_id, gt_id):
 def delete_group_thread(group_id, gt_id):
     groups_api.delete_thread(group_id, gt_id, _caller())
     return jsonify({'message': 'Removed from group'}), 200
+
+
+@app.route('/groups/<group_id>/files', methods=['GET'])
+@require_auth
+def list_group_files(group_id):
+    return jsonify(group_files.list(group_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/files', methods=['POST'])
+@require_auth
+def start_group_file_upload(group_id):
+    data = request.json or {}
+    return jsonify(group_files.start_upload(group_id, _caller(), data.get('name'),
+                                            data.get('size'), data.get('folder_id'))), 201
+
+
+@app.route('/groups/<group_id>/files/<file_id>', methods=['PUT'])
+@require_auth
+def update_group_file(group_id, file_id):
+    return jsonify(group_files.update_file(group_id, file_id, _caller(), request.json or {})), 200
+
+
+@app.route('/groups/<group_id>/files/<file_id>', methods=['DELETE'])
+@require_auth
+def delete_group_file(group_id, file_id):
+    group_files.delete_file(group_id, file_id, _caller())
+    return jsonify({'message': 'File deleted'}), 200
+
+
+@app.route('/groups/<group_id>/files/<file_id>/complete', methods=['POST'])
+@require_auth
+def finish_group_file_upload(group_id, file_id):
+    return jsonify(group_files.finish_upload(group_id, file_id, _caller())), 200
+
+
+@app.route('/groups/<group_id>/files/<file_id>/link', methods=['GET'])
+@require_auth
+def get_group_file_link(group_id, file_id):
+    return jsonify(group_files.link(group_id, file_id, _caller(),
+                                    download=request.args.get('download') == '1')), 200
+
+
+@app.route('/groups/<group_id>/folders', methods=['POST'])
+@require_auth
+def create_group_folder(group_id):
+    data = request.json or {}
+    return jsonify(group_files.create_folder(group_id, _caller(), data.get('name'), data.get('parent_id'))), 201
+
+
+@app.route('/groups/<group_id>/folders/<folder_id>', methods=['PUT'])
+@require_auth
+def rename_group_folder(group_id, folder_id):
+    data = request.json or {}
+    return jsonify(group_files.rename_folder(group_id, folder_id, _caller(), data.get('name'))), 200
+
+
+@app.route('/groups/<group_id>/folders/<folder_id>', methods=['DELETE'])
+@require_auth
+def delete_group_folder(group_id, folder_id):
+    group_files.delete_folder(group_id, folder_id, _caller())
+    return jsonify({'message': 'Folder deleted'}), 200
 
 
 @app.route('/groups/<group_id>/activity', methods=['GET'])

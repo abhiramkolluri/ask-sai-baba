@@ -36,6 +36,8 @@ Set in `.env` (git-ignored):
 | `JWT_SECRET_KEY` | Signs manual-auth JWTs |
 | `GOOGLE_CLIENT_ID` | Google OAuth verification (bypassed in dev if unset) |
 | `FRONTEND_URL` | Comma-separated CORS allowlist; first entry is the default redirect target |
+| `FILES_S3_BUCKET` | Private bucket for study-group slides (`infra/setup_group_files.sh`). Unset: slide sharing is off |
+| `FILES_S3_ENDPOINT`, `FILES_S3_REGION`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | Only for an S3-compatible service other than AWS, or a server without an AWS role |
 | `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER` | Password-reset email |
 
 `init_schema()` runs at startup and idempotently creates any missing Weaviate collections, so no manual DB migration is needed for a fresh environment.

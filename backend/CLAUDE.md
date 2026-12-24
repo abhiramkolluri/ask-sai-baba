@@ -120,7 +120,8 @@ Invites email the invitee: `Groups(repo, on_invite=...)` calls `app.py::send_gro
 - Every group route 404s for non-members (`require_active_member`), so group ids can't be probed. Any active member may edit or delete any annotation; `edited_by` and the activity feed record who.
 - `UserAccount.username` (FIELD, lowercase, `^[a-z0-9_.]{3,20}$`). Google sign-in now upserts a `UserAccount` row (`_record_google_user`) — before this, Google users had none and couldn't be invited.
 - `WeaviateRepo.find` re-checks equality in Python, because older properties such as `UserAccount.email` are word-tokenized and `equal()` on them is a token-bag match.
-- Tests: `venv/bin/python evals/test_groups.py` (in-memory repo, no network).
+- Slides (`group_files.py`): `GroupFolder`/`GroupFile` rows, with the files in a private S3 bucket. Browsers PUT/GET them directly through signed links (`POST /files` reserves, `POST /files/<id>/complete` publishes), so they never pass through API Gateway or the app server. Keep `FileStore` to signed PUT/GET, HEAD and DELETE so it can move to another S3-compatible service by changing `FILES_S3_*`. `infra/setup_group_files.sh` creates the bucket.
+- Tests: `venv/bin/python evals/test_groups.py` and `evals/test_group_files.py` (in-memory repo, no network).
 
 **Chat route authorization** now uses the token's email, never the path or body (`/chats/<email>` GET/POST and `/chats/<thread_id>` PUT/DELETE used to trust the request). `GET /chats/<x>` dispatches to the thread lookup when `x` has no `@`, because Flask registers both GET rules as one.
 
