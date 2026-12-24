@@ -526,8 +526,9 @@ class Groups:
     def add_discourse(self, group_id, email, payload):
         """Copy a discourse into the group.
 
-        ``payload`` is either ``{saved_discourse_id}`` — copy the member's own
-        saved discourse and every highlight on it — or the discourse fields
+        ``payload`` is either ``{saved_discourse_id}`` — the member's own saved
+        discourse; their highlights and comments on it are private and are
+        copied only with ``include_annotations: true`` — or the discourse fields
         directly (``article_uuid``, ``title``, ``link``, …) with optional
         ``annotations`` ([{text, comment}]), used for a single highlight. If the
         group already has this discourse, annotations are added to that copy
@@ -541,10 +542,12 @@ class Groups:
                 raise GroupError(404, "Saved discourse not found")
             fields = {k: saved.get(k, "") for k in
                       ("article_uuid", "title", "content_preview", "link", "collection_name")}
-            try:
-                annotations = json.loads(saved.get("highlights_json") or "[]")
-            except (TypeError, ValueError):
-                annotations = []
+            annotations = []
+            if payload.get("include_annotations") is True:
+                try:
+                    annotations = json.loads(saved.get("highlights_json") or "[]")
+                except (TypeError, ValueError):
+                    pass
         else:
             fields = {k: (payload.get(k) or "") for k in
                       ("article_uuid", "title", "content_preview", "link", "collection_name")}
@@ -594,8 +597,9 @@ class Groups:
     def delete_discourse(self, group_id, gd_id, email):
         _, member = self.require_active_member(group_id, email)
         d = self._require_discourse(group_id, gd_id)
-        if d.get("added_by") != email and member.get("role") != "owner":
-            raise GroupError(403, "Only whoever added it, or the group's owner, can remove it")
+        # Owner only: this also deletes every member's annotations on it.
+        if member.get("role") != "owner":
+            raise GroupError(403, "Only the group's owner can remove a discourse")
         for a in self.repo.find("GroupAnnotation", group_id=group_id, group_discourse_id=gd_id):
             self.repo.delete("GroupAnnotation", a["id"])
         self.repo.delete("GroupDiscourse", gd_id)
@@ -644,15 +648,12 @@ class Groups:
         return a
 
     def update_annotation(self, group_id, ann_id, email, comment):
-        """Any member may edit any comment, as in a shared doc; who did it is
-        recorded on the annotation and in the activity feed."""
+        """Only its author: a comment is shown under their name."""
         self.require_active_member(group_id, email)
         a = self._require_annotation(group_id, ann_id)
-        comment = (comment or "").strip()
-        actor = self._actor(email)
-        patch = {"comment": comment, "updated_at": _now()}
-        if email != a.get("author_email"):
-            patch.update({"edited_by": email, "edited_by_name": actor})
+        if a.get("author_email") != email:
+            raise GroupError(403, "Only the person who wrote this can edit it")
+        patch = {"comment": (comment or "").strip(), "updated_at": _now()}
         self.repo.update("GroupAnnotation", ann_id, patch)
         a.update(patch)
         d = self.repo.get("GroupDiscourse", a.get("group_discourse_id")) or {}
@@ -660,8 +661,10 @@ class Groups:
         return self._annotation_out(a)
 
     def delete_annotation(self, group_id, ann_id, email):
-        self.require_active_member(group_id, email)
+        _, member = self.require_active_member(group_id, email)
         a = self._require_annotation(group_id, ann_id)
+        if a.get("author_email") != email and member.get("role") != "owner":
+            raise GroupError(403, "Only the person who wrote this, or the group's owner, can delete it")
         self.repo.delete("GroupAnnotation", ann_id)
         d = self.repo.get("GroupDiscourse", a.get("group_discourse_id")) or {}
         self._log(group_id, email, "deleted_annotation", "annotation", ann_id, d.get("title", ""))
