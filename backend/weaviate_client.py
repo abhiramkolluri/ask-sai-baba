@@ -92,6 +92,9 @@ def _key(name):
 def _text(name):
     return wcd.Property(name=name, data_type=wcd.DataType.TEXT, skip_vectorization=True)
 
+def _int(name):
+    return wcd.Property(name=name, data_type=wcd.DataType.INT)
+
 def _date(name):
     return wcd.Property(name=name, data_type=wcd.DataType.DATE)
 
@@ -112,6 +115,11 @@ STUDY_GROUP_COLLECTIONS = {
                         _text("edited_by_name")],
     "GroupThread": [_key("group_id"), _text("title"), _text("messages_json"),
                     _key("added_by"), _text("added_by_name"), _date("added_at")],
+    "GroupFolder": [_key("group_id"), _key("parent_id"), _text("name"),
+                    _key("created_by"), _date("created_at")],
+    "GroupFile": [_key("group_id"), _key("folder_id"), _text("name"), _int("size"),
+                  _key("storage_key"), _key("status"), _key("uploaded_by"),
+                  _text("uploaded_by_name"), _date("uploaded_at")],
     "GroupActivity": [_key("group_id"), _key("actor_email"), _text("actor_name"),
                       _key("action"), _key("target_type"), _key("target_id"),
                       _text("summary"), _date("created_at")],
