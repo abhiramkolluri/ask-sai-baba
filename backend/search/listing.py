@@ -34,6 +34,7 @@ from typing import Any, Dict
 from weaviate.classes.query import Filter, Sort
 
 from weaviate_client import get_client
+from .citation import citation_fields
 from .config import (LISTING_MAX_RESULTS, LISTING_SNIPPET_SENTENCES,
                      WEAVIATE_RETRY_ATTEMPTS)
 from .ranking import _split_sentences
@@ -164,10 +165,9 @@ def _card(obj) -> Dict[str, Any]:
         "link": props.get("link", ""),
         "collection": props.get("collection_name", ""),
         "date_authored": date,
-        "date": date,
-        # The frontend renders "Chapter N" from this; dropping it silently
-        # de-numbers every chapter listing.
-        "chapter_index": props.get("chapter_index"),
+        # The frontend renders "Chapter N" from chapter_index; dropping it
+        # silently de-numbers every chapter listing.
+        **citation_fields(props),
     }
 
 

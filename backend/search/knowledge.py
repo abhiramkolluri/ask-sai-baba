@@ -22,6 +22,7 @@ import logging
 
 from weaviate_client import get_client
 from weaviate.classes.query import MetadataQuery
+from .citation import citation_fields
 from .ranking import select_best_sentences
 from .resilience import with_retries, PipelineServiceError
 from .config import WEAVIATE_RETRY_ATTEMPTS
@@ -68,6 +69,7 @@ def _article_to_result(obj):
         "link": p.get("link", ""),
         "collection": p.get("collection_name", ""),
         "date_authored": p.get("date", ""),
+        **citation_fields(p),
     }
 
 
