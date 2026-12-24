@@ -80,6 +80,8 @@ MIN_ARTICLES = 2
 # protecting (the article must actually EXPLAIN the entity) without requiring the
 # title to say so. Frequency alone would not: the most frequent mention is
 # usually a passing one.
+# Calibrated on rerank-2.5-lite; re-measure on the current RERANK_MODEL before the
+# next backfill run.
 ENTITY_RERANK_MIN_SCORE = 0.65
 ENTITY_RERANK_WORKERS = 6
 ENTITY_SNIPPET = 1200
