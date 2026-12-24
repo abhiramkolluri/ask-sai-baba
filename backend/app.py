@@ -254,16 +254,29 @@ def _group_invite_message(to_email, group, inviter, invitee):
     so everything interpolated into the HTML is escaped."""
     from html import escape
     inviter_name = Groups.display_name(inviter)
-    invitee_name = Groups.display_name(invitee)
+    has_account = bool(invitee.get("id"))
+    greeting = f"Hello {Groups.display_name(invitee)}," if has_account else "Hello,"
+    how = (
+        "You can also join or decline from Study Groups in the left sidebar."
+        if has_account else
+        f"You'll be asked to sign in first. Continue with Google, or sign up, using {to_email}."
+    )
+    why = (
+        "You're receiving this because someone added your Ask Sai Vidya account to a study group."
+        if has_account else
+        "You're receiving this because someone entered your email address to invite you. "
+        "If you weren't expecting it, you can ignore it."
+    )
     group_name = (group.get("name") or "a study group").strip()
     description = (group.get("description") or "").strip()
-    link = f"{_public_frontend_url()}/home?tab=groups"
+    # Opens this group's invitation (GroupView), through sign-in if needed.
+    link = f"{_public_frontend_url()}/home?tab=groups&group={quote(str(group['id']))}"
     text = (
-        f"Hello {invitee_name},\n\n"
+        f"{greeting}\n\n"
         f"{inviter_name} invited you to join the study group \"{group_name}\" on Ask Sai Vidya.\n"
         + (f"\n{description}\n" if description else "")
-        + f"\nOpen Study Groups to join or decline: {link}\n\n"
-        "You're receiving this because someone added your Ask Sai Vidya account to a study group.\n"
+        + f"\nOpen the invitation to join or decline: {link}\n\n"
+        f"{how}\n\n{why}\n"
     )
     desc_html = (
         f'<p style="color:#555;font-style:italic;margin:0 0 16px;">{escape(description)}</p>' if description else ""
@@ -273,7 +286,7 @@ def _group_invite_message(to_email, group, inviter, invitee):
       <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
         <div style="max-width: 560px; margin: 0 auto; padding: 24px;">
           <h2 style="color: #BC5B01; margin-top: 0;">You're invited to a study group</h2>
-          <p>Hello {escape(invitee_name)},</p>
+          <p>{escape(greeting)}</p>
           <p><strong>{escape(inviter_name)}</strong> invited you to join
              <strong>{escape(group_name)}</strong> on Ask Sai Vidya, to read discourses
              together and share highlights and comments.</p>
@@ -283,8 +296,8 @@ def _group_invite_message(to_email, group, inviter, invitee):
               View invitation
             </a>
           </p>
-          <p style="font-size: 13px; color: #777;">You can join or decline from Study Groups in the left sidebar.
-             You're receiving this because someone added your Ask Sai Vidya account to a study group.</p>
+          <p style="font-size: 13px; color: #777;">{escape(how)}
+             {escape(why)}</p>
         </div>
       </body>
     </html>

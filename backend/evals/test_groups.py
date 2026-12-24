@@ -9,6 +9,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import groups as groups_module  # noqa: E402
 from groups import Groups, GroupError  # noqa: E402
 
 fails = []
@@ -89,7 +90,7 @@ check("non-member can't invite", raises(lambda: g.invite(gid, B, C), 404))
 inv = g.invite(gid, A, "bob")
 check("invite by username", inv["status"] == "invited" and inv["email"] == B)
 check("duplicate invite rejected", raises(lambda: g.invite(gid, A, "bob"), 409))
-check("invite unknown user is 404", raises(lambda: g.invite(gid, A, "ghost"), 404))
+check("invite unknown username is 404", raises(lambda: g.invite(gid, A, "ghost"), 404))
 check("invitee sees pending invite", [i["id"] for i in g.list_for(B)["invites"]] == [gid])
 check("invitee can't read before accepting", raises(lambda: g.list_discourses(gid, B), 404))
 g.respond(gid, B, accept=True)
@@ -162,6 +163,35 @@ check("member reads copied thread", g.get_thread(gid, gt["id"], B)["messages"][0
 # --- activity --------------------------------------------------------------------
 acts = g.activity(gid, B)["activity"]
 actions = {a["action"] for a in acts}
+# --- inviting someone who has no account yet
+new_repo, new_sent = FakeRepo(), []
+n = Groups(new_repo, on_invite=lambda to, grp, inviter, invitee: new_sent.append((to, invitee.get("id"))))
+n.ensure_user(A, "Asha")
+ng = n.create(A, "Newcomers")["id"]
+pending = n.invite(ng, A, " New.Person@Example.com ")
+check("can invite an email with no account", pending["status"] == "invited"
+      and pending["email"] == pending["display_name"] == "new.person@example.com")
+check("they are emailed, marked as having no account", new_sent == [("new.person@example.com", None)])
+check("inviting doesn't create an account", n.get_user("new.person@example.com") is None)
+check("inviting them twice is rejected", raises(lambda: n.invite(ng, A, "new.person@example.com"), 409))
+check("a malformed email is rejected", all(raises(lambda q=q: n.invite(ng, A, q), 400)
+                                           for q in ("a@b", "a b@c.com", "a@b.com,c@d.com")))
+check("someone else can't accept it", raises(lambda: n.respond(ng, "other@example.com", True), 404))
+n.ensure_user("new.person@example.com", "Nila")
+check("invitation is waiting after they sign in", [i["id"] for i in n.list_for("new.person@example.com")["invites"]] == [ng])
+n.respond(ng, "new.person@example.com", True)
+joined = [m for m in n.detail(ng, A)["members"] if m["email"] == "new.person@example.com"][0]
+check("joining fills in their name", joined["status"] == "active" and joined["display_name"] == "Nila")
+n.invite(ng, A, "caps@example.com")
+n.ensure_user("Caps@Example.com", "Caps")
+check("found when the account is capitalised differently", len(n.list_for("Caps@Example.com")["invites"]) == 1)
+check("and can be accepted", n.respond(ng, "Caps@Example.com", True)["status"] == "active")
+for i in range(groups_module.MAX_NEW_EMAIL_INVITES_PER_DAY):
+    n.invite(ng, A, f"p{i}@example.com")
+check("daily limit on emailing strangers", raises(lambda: n.invite(ng, A, "one.more@example.com"), 429))
+n.ensure_user("member@example.com", "Member")
+check("limit doesn't block inviting existing users", n.invite(ng, A, "member@example.com")["status"] == "invited")
+
 for expected in ("created_group", "invited", "joined", "declined", "added_discourse",
                  "added_annotations", "edited_comment", "added_comment", "added_highlight", "deleted_annotation",
                  "added_thread"):
