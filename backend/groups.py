@@ -16,6 +16,7 @@ be tested against an in-memory fake (``evals/test_groups.py``) without touching
 the shared Weaviate instance. ``app.py`` only adapts HTTP to these methods.
 """
 
+import logging
 import json
 import re
 from datetime import datetime, timezone
@@ -110,8 +111,12 @@ class WeaviateRepo:
 
 
 class Groups:
-    def __init__(self, repo):
+    def __init__(self, repo, on_invite=None):
+        """`on_invite(to_email, group, inviter, invitee)` is called after an
+        invitation is stored (app.py sends the invite email). It must not raise
+        into the request: a failed notification never undoes the invite."""
         self.repo = repo
+        self.on_invite = on_invite
 
     # ---- users -----------------------------------------------------------
 
@@ -376,6 +381,11 @@ class Groups:
         else:
             props["id"] = self.repo.insert("GroupMember", props)
         self._log(group_id, email, "invited", "member", props["id"], props["display_name"])
+        if self.on_invite:
+            try:
+                self.on_invite(target_email, group, self.get_user(email) or {"email": email}, target)
+            except Exception:  # noqa: BLE001 — notification is best-effort
+                logging.getLogger(__name__).exception("invite notification failed")
         return self._member_out(props)
 
     def respond(self, group_id, email, accept):
