@@ -99,7 +99,11 @@ saved_id = repo.insert("SavedDiscourse", {
 check("can't copy someone else's saved discourse",
       raises(lambda: g.add_discourse(gid, B, {"saved_discourse_id": saved_id}), 404))
 gd = g.add_discourse(gid, A, {"saved_discourse_id": saved_id})
-check("copying a saved discourse brings its highlights", gd["annotation_count"] == 2)
+check("private notes are not shared unless asked", gd["annotation_count"] == 0 and g.list_annotations(gid, gd["id"], B) == [])
+check("only an explicit true shares them",
+      g.add_discourse(gid, A, {"saved_discourse_id": saved_id, "include_annotations": "false"})["annotations_added"] == 0)
+gd = g.add_discourse(gid, A, {"saved_discourse_id": saved_id, "include_annotations": True})
+check("they are copied when the member chooses to", gd["annotation_count"] == 2 and gd["already_in_group"])
 check("personal saved discourse untouched",
       len(json.loads(repo.get("SavedDiscourse", saved_id)["highlights_json"])) == 2)
 again = g.add_discourse(gid, B, {"article_uuid": "art-1", "title": "Love", "link": "/blog/art-1",
@@ -111,9 +115,17 @@ check("one discourse listed", len(g.list_discourses(gid, A)) == 1)
 
 anns = g.list_annotations(gid, gd["id"], B)
 alice_comment = next(a for a in anns if a["comment"] == "key line")
-edited = g.update_annotation(gid, alice_comment["id"], B, "key line (Bob agrees)")
-check("another member can edit a comment",
-      edited["comment"] == "key line (Bob agrees)" and edited["edited_by_name"] == "Bob Test")
+check("another member can't edit someone's comment",
+      raises(lambda: g.update_annotation(gid, alice_comment["id"], B, "changed"), 403))
+check("another member can't delete someone's comment",
+      raises(lambda: g.delete_annotation(gid, alice_comment["id"], B), 403))
+edited = g.update_annotation(gid, alice_comment["id"], A, "key line, revised")
+check("the author can edit their comment", edited["comment"] == "key line, revised")
+check("editing the group's copy leaves the personal note alone",
+      "key line, revised" not in repo.get("SavedDiscourse", saved_id)["highlights_json"])
+own = g.add_annotation(gid, gd["id"], B, "Bob's own", "")
+g.delete_annotation(gid, own["id"], B)
+check("a member can delete their own", own["id"] not in [a["id"] for a in g.list_annotations(gid, gd["id"], B)])
 new = g.add_annotation(gid, gd["id"], B, "Duty is God", "")
 check("plain highlight has no comment", new["comment"] is None)
 cmt = g.add_annotation(gid, gd["id"], A, "Truth is God", "discuss Sunday")
@@ -123,9 +135,13 @@ check("the discourse list carries its annotations, newest first",
       listed["annotations"][0]["comment"] == "discuss Sunday" and listed["annotation_count"] == len(listed["annotations"]) == 5)
 g.delete_annotation(gid, cmt["id"], A)
 g.delete_annotation(gid, new["id"], A)
-check("member can delete an annotation", len(g.list_annotations(gid, gd["id"], A)) == 3)
+check("the group's owner can delete any annotation", len(g.list_annotations(gid, gd["id"], A)) == 3)
 check("annotation from another group is 404",
       raises(lambda: g.update_annotation(g.create(B, "Other")["id"], alice_comment["id"], B, "x"), 404))
+bobs = g.add_discourse(gid, B, {"article_uuid": "art-9", "title": "Bob's", "link": "/blog/art-9"})
+check("even whoever added a discourse can't remove it (it holds others' notes)",
+      raises(lambda: g.delete_discourse(gid, bobs["id"], B), 403))
+g.delete_discourse(gid, bobs["id"], A)
 check("member can't remove a discourse someone else added",
       raises(lambda: g.delete_discourse(gid, gd["id"], B), 403))
 
