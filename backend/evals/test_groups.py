@@ -118,6 +118,9 @@ new = g.add_annotation(gid, gd["id"], B, "Duty is God", "")
 check("plain highlight has no comment", new["comment"] is None)
 cmt = g.add_annotation(gid, gd["id"], A, "Truth is God", "discuss Sunday")
 check("comment annotation keeps its comment", cmt["comment"] == "discuss Sunday")
+listed = [d for d in g.list_discourses(gid, B) if d["id"] == gd["id"]][0]
+check("the discourse list carries its annotations, newest first",
+      listed["annotations"][0]["comment"] == "discuss Sunday" and listed["annotation_count"] == len(listed["annotations"]) == 5)
 g.delete_annotation(gid, cmt["id"], A)
 g.delete_annotation(gid, new["id"], A)
 check("member can delete an annotation", len(g.list_annotations(gid, gd["id"], A)) == 3)
