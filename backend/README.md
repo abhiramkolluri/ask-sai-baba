@@ -9,7 +9,7 @@ Flask backend for an AI-powered search and Q&A service over a corpus of Sai Baba
 - **Web:** Flask + Flask-CORS, served via WSGI on Elastic Beanstalk
 - **Search & storage:** Weaviate Cloud (vectorizer `text-embedding-3-large`)
 - **Reranking:** Voyage AI `rerank-2.5-lite`
-- **LLM:** OpenAI — `gpt-6-luna` (router and extractive grader), set in `search/config.py` and env-overridable. The legacy `/query` chat path still uses a fine-tuned `gpt-3.5-turbo` (id from `fine_tuned_model.txt`)
+- **LLM:** OpenAI — `gpt-6-luna` (router) and `gpt-6.1-terra` (extractive grader), both set in `search/config.py` and env-overridable. The legacy `/query` chat path still uses a fine-tuned `gpt-3.5-turbo` (id from `fine_tuned_model.txt`)
 - **Auth:** app-signed JWT (bcrypt passwords) + Google OAuth
 - **Infra-as-code:** AWS CDK for the API Gateway (`infra/cdk/`)
 
@@ -77,7 +77,7 @@ Frontend ──► API Gateway ──► Elastic Beanstalk (Flask: app.py)
 
 1. **Per-facet retrieval** — each facet runs `search_passages` (Weaviate **hybrid** BM25+vector, `HYBRID_ALPHA = 0.5`) → **Voyage `rerank-2.5-lite`**, reranked against *its own* facet. Passages are tagged with the `source_query` that surfaced them. Facets fan out concurrently.
 2. **`_rrf_merge`** — Reciprocal Rank Fusion across facets (dedupe by passage, keep best-rank provenance). The merge cap scales with facet count so no facet is starved.
-3. **`grade_and_quote_passages`** (`JUDGE_MODEL`, gpt-6-luna) — judges each passage **against its own facet** and extracts a verbatim 1–3 sentence `best_sentence`. Sharded into concurrent batches. Passages that don't answer, or whose quote can't be located verbatim, are dropped.
+3. **`grade_and_quote_passages`** (`JUDGE_MODEL`, gpt-6.1-terra) — judges each passage **against its own facet** and extracts a verbatim 1–3 sentence `best_sentence`. Sharded into concurrent batches. Passages that don't answer, or whose quote can't be located verbatim, are dropped.
 4. **`aggregate_to_discourses`** — one result per discourse (best passage wins). Output is **citations-only** (discourse + verbatim quote); no AI-synthesized answer.
 
 **Two-phase response.** Grading dominates latency, so `/search` accepts `defer_grading: true` and returns reranked-but-ungraded candidates for immediate render (~3× faster first paint); the client POSTs the returned passage ids to `/search/verify` for verified quotes. Phase 2 is stateless — passages are re-read from Weaviate by id. Deferred results have **no quotes** and `quality: "pending"`; they must not be shown as answers.

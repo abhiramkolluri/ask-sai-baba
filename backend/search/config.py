@@ -93,13 +93,13 @@ RERANK_KEEP = 15
 RERANK_MODEL = "rerank-2.5-lite"      # voyage
 COHERE_RERANK_MODEL = "rerank-v3.5"   # cohere (rollback path)
 # OpenAI shuts down gpt-4o-mini and gpt-4.1 on 2027-01-14. Their replacements are
-# gpt-6-luna for all three jobs.
+# gpt-6-luna (router + cheap utility calls) and gpt-6.1-terra (extractive judge).
 GRADE_MODEL = os.getenv("GRADE_MODEL", "gpt-6-luna")   # cheap utility calls (eval judge, follow-up proposals)
 # Env-overridable so a bad model can be rolled back without a code deploy, and
 # so an A/B baseline can be captured against the same golden set.
 # HISTORY: how gpt-4.1 was selected as judge, by measurement on the same
-# 218-question golden set. gpt-6-luna has NOT had this full run;
-# see the 20-question check below the table:
+# 218-question golden set. The gpt-6 models have NOT had this full
+# run; see the 40-question comparison below the table:
 #
 #   judge          quote  exact_first  p50      worst    >29s  $/1M in-out
 #   gpt-4.1        65%    62%          4,221ms  10.1s    0     $2 / $8    <- chosen
@@ -119,14 +119,20 @@ GRADE_MODEL = os.getenv("GRADE_MODEL", "gpt-6-luna")   # cheap utility calls (ev
 # reasoning_effort="minimal" — ~2x slower on BOTH planner and judge, worse on
 # every quality metric.
 #
-# 2026-12-24, 20-question sample (too small to resolve a few points), router+judge:
-#   gpt-4o-mini + gpt-4.1        quote 8/10  exact 6/8  p50 6.1s  worst 9.7s
-#   gpt-6-luna  + gpt-6.1-terra  quote 5/10  exact 6/8  p50 6.6s  worst 9.3s
-#   gpt-6-luna  + gpt-6-luna     quote 6/10  exact 6/8  p50 4.5s  worst 7.4s  <- chosen
+# 2026-12-24, judge only: 40 questions, IDENTICAL passages per judge, top quote
+# scored blind by gpt-4o-mini / gpt-6.2-sol. "empty" = nothing returned.
+#
+#   judge          top quote ok     empty  grading p50  worst
+#   gpt-4.1        31/40  34/40     0      3.0s         6.0s
+#   gpt-6.1-terra  35/40  36/40     1      4.7s         6.4s   <- chosen
+#   gpt-6-luna     30/40  29/40     3      2.6s         4.8s
+#
+# gpt-6-luna is faster and ~10x cheaper but rejects passages that do answer
+# ("what does Prema Vahini teach about love" came back empty twice).
 #
 # Re-measure with eval_ragas.py --baseline before changing either of these.
 PLAN_MODEL = os.getenv("PLAN_MODEL", "gpt-6-luna")
-JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-6-luna")
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-6.1-terra")
 # "none" is required, not tuning: these models default to "medium" (slower), and
 # reject the old "minimal" with a 400.
 REASONING_EFFORT = os.getenv("REASONING_EFFORT", "none")
