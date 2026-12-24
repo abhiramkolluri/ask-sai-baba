@@ -64,7 +64,7 @@ VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY")
 # default after an audit found the Cohere key was a TRIAL key capped at 10 calls/
 # minute — a single search issues 1-4 rerank calls, so 28% of facet reranks in a
 # real-traffic replay silently fell back to hybrid-score order (294 logged 429s).
-# Voyage rerank-2.5-lite is also ~7.7x cheaper at our 40-document rerank size
+# Voyage's lite reranker is also ~7.7x cheaper at our 40-document rerank size
 # (token-billed vs Cohere's per-search billing) and scores higher on NDCG@10.
 # Flip this back to "cohere" to roll the swap back in one line.
 RERANK_PROVIDER = os.getenv("RERANK_PROVIDER", "voyage")
@@ -90,7 +90,12 @@ LLM_SEED = 42
 PASSAGE_OVERFETCH = 40
 RERANK_KEEP = 15
 # Per-provider model ids; the active one is chosen by RERANK_PROVIDER.
-RERANK_MODEL = "rerank-2.5-lite"      # voyage
+# rerank-3-lite replaced rerank-2.5-lite on 2026-12-24: same price and latency.
+# Both reranked the same 40 passages for 30 golden questions, graded once by
+# JUDGE_MODEL: top passage answers 28/30 vs 22/30, nDCG@8 0.875 vs 0.796. On the
+# 40 exact-title questions it was level (top-5 26 vs 25, top-1 16 vs 18).
+# RERANK_MODEL=rerank-2.5-lite rolls back without a deploy.
+RERANK_MODEL = os.getenv("RERANK_MODEL", "rerank-3-lite")      # voyage
 COHERE_RERANK_MODEL = "rerank-v3.5"   # cohere (rollback path)
 # OpenAI shuts down gpt-4o-mini and gpt-4.1 on 2027-01-14. Their replacements are
 # gpt-6-luna (router + cheap utility calls) and gpt-6.1-terra (extractive judge).
@@ -326,6 +331,10 @@ FOLLOWUP_MIN_HITS = 1        # min directly-answering discourses for a candidate
 # 0.70 sits in that gap with margin on both sides. An earlier 0.5 would have
 # admitted the political-speculation and fortune-telling questions as valid
 # follow-ups.
+# Re-measured for rerank-3-lite on 60 answerable and 37 abstain golden questions:
+# 0.70 admits 73% / 16% (rerank-2.5-lite: 63% / 14%), so the threshold stands.
+# "when will I get a job" (0.68) and "which is the best discourse on meditation"
+# (0.675) sit just under it, so do not lower it casually.
 # NOTE: this is on Voyage's scale — re-measure if RERANK_PROVIDER or the model changes.
 FOLLOWUP_MIN_RERANK_SCORE = 0.70
 FOLLOWUP_MAX_WORKERS = 5     # bounded concurrency for per-candidate verification
