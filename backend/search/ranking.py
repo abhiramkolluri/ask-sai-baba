@@ -595,6 +595,11 @@ def aggregate_to_discourses(graded: List[Dict[str, Any]], limit: int) -> List[Di
             "link": passage.get("link", ""),
             "collection": passage.get("collection_name", ""),  # output key is `collection`
             "date_authored": passage.get("date_authored", ""),
+            # Already resolved by retrieval's citation_fields.
+            "book": passage.get("book", ""),
+            "volume": passage.get("volume"),
+            "chapter_index": passage.get("chapter_index"),
+            "date": passage.get("date", ""),
         })
 
     discourses.sort(key=lambda d: d["score"], reverse=True)

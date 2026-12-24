@@ -23,6 +23,7 @@ import weaviate
 from weaviate_client import get_client
 from weaviate.classes.query import Filter, MetadataQuery
 
+from .citation import citation_fields
 from .config import (openai_client, HYBRID_ALPHA, PASSAGE_OVERFETCH, EXCLUDED_COLLECTIONS,
                      WEAVIATE_RETRY_ATTEMPTS, PASSAGE_COLLECTION, KEYWORD_OVERFETCH)
 from .resilience import with_retries
@@ -213,6 +214,7 @@ def _passage_row(obj) -> Dict[str, Any]:
         "link": props.get("link", ""),
         "collection_name": props.get("collection_name", ""),
         "date_authored": props.get("date_authored", ""),
+        **citation_fields(props),
         "score": obj.metadata.score or 0.0,
     }
 
@@ -253,6 +255,7 @@ def fetch_passages_by_ids(passage_ids: List[str]) -> Dict[str, Dict[str, Any]]:
                 "link": props.get("link", ""),
                 "collection_name": props.get("collection_name", ""),
                 "date_authored": props.get("date_authored", ""),
+                **citation_fields(props),
                 "score": 0.0,
             }
         return out
@@ -334,6 +337,7 @@ def search_exact(
                 "occasion": obj.properties.get("occasion", ""),
                 "link": obj.properties.get("link", ""),
                 "collection": obj.properties.get("collection_name", ""),
+                **citation_fields(obj.properties),
             })
 
         # If no exact title matches, search for substring in content
@@ -353,6 +357,7 @@ def search_exact(
                     "occasion": obj.properties.get("occasion", ""),
                     "link": obj.properties.get("link", ""),
                     "collection": obj.properties.get("collection_name", ""),
+                    **citation_fields(obj.properties),
                 })
 
         return results[:limit]  # Ensure we don't exceed limit
@@ -402,7 +407,7 @@ def search_browse_articles_legacy(query: str, limit: int = 5, exact_phrase: str 
                 "occasion": obj.properties.get("occasion", ""),
                 "link": obj.properties.get("link", ""),
                 "collection": obj.properties.get("collection_name", ""),
-                "date": obj.properties.get("date", ""),
+                **citation_fields(obj.properties),
             })
         return results
     except Exception as e:
