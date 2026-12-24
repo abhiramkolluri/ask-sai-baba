@@ -493,13 +493,21 @@ class Groups:
         }
 
     def list_discourses(self, group_id, email):
+        """Each discourse with its annotations, newest first (the Annotations tab
+        lists them across the whole group)."""
         self.require_active_member(group_id, email)
-        counts = {}
+        by_discourse = {}
         for a in self.repo.find("GroupAnnotation", group_id=group_id):
-            counts[a.get("group_discourse_id")] = counts.get(a.get("group_discourse_id"), 0) + 1
+            by_discourse.setdefault(a.get("group_discourse_id"), []).append(self._annotation_out(a))
+        for anns in by_discourse.values():
+            anns.sort(key=lambda a: a["created_at"] or "", reverse=True)
         rows = self.repo.find("GroupDiscourse", group_id=group_id)
         rows.sort(key=lambda d: _iso(d.get("added_at")) or "", reverse=True)
-        return [self._discourse_out(d, counts.get(d["id"], 0)) for d in rows]
+        out = []
+        for d in rows:
+            anns = by_discourse.get(d["id"], [])
+            out.append({**self._discourse_out(d, len(anns)), "annotations": anns})
+        return out
 
     def _require_discourse(self, group_id, gd_id):
         d = self.repo.get("GroupDiscourse", gd_id)
