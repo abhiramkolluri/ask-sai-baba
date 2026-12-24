@@ -5,7 +5,7 @@ Runs every question in golden_questions.json through /search and scores the
 pipeline on retrieval-only metrics (there's no answer synthesis to grade):
 
   - quote_answers_rate: does the top discourse's answering quote actually answer
-    the question? (LLM-judged, one gpt-4o-mini call per answered question)
+    the question? (LLM-judged, one GRADE_MODEL call per answered question)
   - abstention_correctness: questions labeled expect="abstain" (factual gap /
     out-of-domain / meta / named-text gap) must return no results, and questions
     labeled "answer"/"structured" must return results — i.e. no false empties and
@@ -55,7 +55,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from search.config import openai_client, GRADE_MODEL  # noqa: E402
+from search.config import openai_client, GRADE_MODEL, sampling_params  # noqa: E402
 
 import re as _re
 
@@ -99,7 +99,7 @@ def judge_quote_answers(question, quote):
                  "than merely mentioning the topic. Reply with only 'yes' or 'no'."},
                 {"role": "user", "content": f"Question: {question}\n\nQuote: {quote}\n\nDoes the quote directly answer the question?"},
             ],
-            temperature=0.0,
+            **sampling_params(GRADE_MODEL, 0.0),
         )
         return (r.choices[0].message.content or "").strip().lower().startswith("y")
     except Exception:

@@ -25,6 +25,7 @@ from typing import List, Dict, Any
 from .config import (
     openai_client,
     GRADE_MODEL,
+    sampling_params,
     PASSAGE_OVERFETCH,
     RERANK_KEEP,
     RERANK_PROVIDER,
@@ -786,7 +787,7 @@ def generate_followups(query: str, results: List[Dict[str, Any]], history=None,
     """Generate verified follow-up questions for the answer just returned.
 
     Two stages:
-      (A) One gpt-4o-mini JSON call proposes candidate follow-ups grounded in the
+      (A) One GRADE_MODEL JSON call proposes candidate follow-ups grounded in the
           discourses already retrieved for `query` (their titles, answering quotes,
           and relevance scores) plus recent `history`. The prompt asks for questions
           that advance the user's goal and funnel toward higher relevance: narrower
@@ -906,8 +907,7 @@ def generate_followups(query: str, results: List[Dict[str, Any]], history=None,
                 {"role": "user", "content": user_content},
             ],
             response_format={"type": "json_object"},
-            temperature=LLM_TEMPERATURE,
-            seed=LLM_SEED,
+            **sampling_params(GRADE_MODEL, LLM_TEMPERATURE, LLM_SEED),
         )
         raw = (response.choices[0].message.content or "").strip()
         if raw.startswith("```"):

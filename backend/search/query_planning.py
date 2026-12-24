@@ -15,8 +15,9 @@ import json
 import logging
 
 from .config import (openai_client, GRADE_MODEL, PLAN_MODEL, MAX_PLANNED_QUERIES,
-                     REASONING_EFFORT, PLAN_IS_REASONING, PLAN_TEMPERATURE,
-                     LISTING_MAX_RESULTS, LLM_SEED, KEYWORD_MAX_TOKENS)
+                     sampling_params, PLAN_TEMPERATURE,
+                     LISTING_MAX_RESULTS, LLM_SEED, LLM_TEMPERATURE,
+                     KEYWORD_MAX_TOKENS)
 from .catalog import get_catalog, canonical_book, format_catalog_for_prompt
 
 # The intent taxonomy the router classifies into; search_browse dispatches on it.
@@ -42,7 +43,7 @@ def expand_short_query(query: str) -> str:
     meaning (what actually matches the English text) and common spelling variants,
     making BM25 and the vector search hit the corpus regardless of romanization.
 
-    Best-effort and cheap: a single gpt-4o-mini call. Longer queries pass through
+    Best-effort and cheap: a single GRADE_MODEL call. Longer queries pass through
     unchanged, and any error returns the original query.
     """
     if not query or not isinstance(query, str):
@@ -71,8 +72,7 @@ def expand_short_query(query: str) -> str:
                 },
                 {"role": "user", "content": query},
             ],
-            temperature=LLM_TEMPERATURE,
-            seed=LLM_SEED,
+            **sampling_params(GRADE_MODEL, LLM_TEMPERATURE, LLM_SEED),
         )
         expanded = (response.choices[0].message.content or "").strip().strip('"')
         return expanded or query
@@ -280,7 +280,7 @@ QUERY_RULES = (
 
 def plan_queries(message: str, history=None, trace_out=None) -> list:
     """Turn a (possibly long, multi-turn) user message into 1-N standalone search
-    queries for the English discourse corpus. One gpt-4o-mini JSON call that:
+    queries for the English discourse corpus. One PLAN_MODEL JSON call that:
       - resolves references to earlier turns so each query stands alone,
       - distills emotional/narrative scenarios to the underlying spiritual concept(s),
       - glosses romanized Sanskrit/Telugu terms (corpus spelling + variants + meaning),
@@ -389,7 +389,8 @@ def plan_queries(message: str, history=None, trace_out=None) -> list:
             '"SSE", "Balvikas", guidelines); '
             '"listing" (asks to enumerate/return the chapters or discourses OF a named collection or book '
             'in order — "return the first 5 chapters from Prema Vahini", "list the discourses in Summer Showers 1990", '
-            '"show me chapters of the Gita Vahini"); '
+            '"show me chapters of the Gita Vahini" — or the discourses from a year or decade with NO topic: '
+            '"discourses from the 1970s"); '
             '"meta" (an instruction to the PRODUCT/APP itself — "give me some follow ups", "clear this chat", '
             "a remark about the app rather than a question for the discourses. NOTE: asking which discourse to "
             'read first, or what to start with, is a RECOMMENDATION request -> "unanswerable", not meta, because '
@@ -468,8 +469,7 @@ def plan_queries(message: str, history=None, trace_out=None) -> list:
                 {"role": "user", "content": hist_block + "Message: " + message},
             ],
             response_format={"type": "json_object"},
-            **({"reasoning_effort": REASONING_EFFORT} if PLAN_IS_REASONING
-               else {"temperature": PLAN_TEMPERATURE, "seed": LLM_SEED}),
+            **sampling_params(PLAN_MODEL, PLAN_TEMPERATURE, LLM_SEED),
         )
         raw = (response.choices[0].message.content or "").strip()
         if raw.startswith("```"):

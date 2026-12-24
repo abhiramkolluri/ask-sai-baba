@@ -92,15 +92,14 @@ RERANK_KEEP = 15
 # Per-provider model ids; the active one is chosen by RERANK_PROVIDER.
 RERANK_MODEL = "rerank-2.5-lite"      # voyage
 COHERE_RERANK_MODEL = "rerank-v3.5"   # cohere (rollback path)
-GRADE_MODEL = "gpt-4o-mini"   # cheap utility calls (eval judge, follow-up proposals)
-# The router (plan_queries) and the extractive judge both run on gpt-5-mini.
-# gpt-5-mini is a REASONING model: it rejects `temperature` outright, and its
-# default reasoning effort is far slower than gpt-4o — "minimal" is what makes it
-# a latency win rather than a regression, so treat it as required, not tuning.
+# OpenAI shuts down gpt-4o-mini and gpt-4.1 on 2027-01-14. Their replacements are
+# gpt-6-luna (router + cheap utility calls) and gpt-6.1-terra (extractive judge).
+GRADE_MODEL = os.getenv("GRADE_MODEL", "gpt-6-luna")   # cheap utility calls (eval judge, follow-up proposals)
 # Env-overridable so a bad model can be rolled back without a code deploy, and
 # so an A/B baseline can be captured against the same golden set.
-# Judge selected by measurement, not by list price. All four run against the same
-# 218-question golden set:
+# HISTORY: how gpt-4.1 was selected as judge, by measurement on the same
+# 218-question golden set. The gpt-6 models have NOT had this full
+# run; see the 40-question comparison below the table:
 #
 #   judge          quote  exact_first  p50      worst    >29s  $/1M in-out
 #   gpt-4.1        65%    62%          4,221ms  10.1s    0     $2 / $8    <- chosen
@@ -120,14 +119,45 @@ GRADE_MODEL = "gpt-4o-mini"   # cheap utility calls (eval judge, follow-up propo
 # reasoning_effort="minimal" — ~2x slower on BOTH planner and judge, worse on
 # every quality metric.
 #
+# 2026-12-24, judge only: 40 questions, IDENTICAL passages per judge, top quote
+# scored blind by gpt-4o-mini / gpt-6.2-sol. "empty" = nothing returned.
+#
+#   judge          top quote ok     empty  grading p50  worst
+#   gpt-4.1        31/40  34/40     0      3.0s         6.0s
+#   gpt-6.1-terra  35/40  36/40     1      4.7s         6.4s   <- chosen
+#   gpt-6-luna     30/40  29/40     3      2.6s         4.8s
+#
+# gpt-6-luna is faster and ~10x cheaper but rejects passages that do answer
+# ("what does Prema Vahini teach about love" came back empty twice).
+#
 # Re-measure with eval_ragas.py --baseline before changing either of these.
-PLAN_MODEL = os.getenv("PLAN_MODEL", "gpt-4o-mini")
-JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-4.1")
-REASONING_EFFORT = os.getenv("REASONING_EFFORT", "minimal")
-# gpt-4o-family models reject `reasoning_effort` and require `temperature`
-# instead. Detected rather than configured so a rollback is a single env var.
-PLAN_IS_REASONING = PLAN_MODEL.startswith("gpt-5")
-JUDGE_IS_REASONING = JUDGE_MODEL.startswith("gpt-5")
+PLAN_MODEL = os.getenv("PLAN_MODEL", "gpt-6-luna")
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-6.1-terra")
+# "none" is required, not tuning: these models default to "medium" (slower), and
+# reject the old "minimal" with a 400.
+REASONING_EFFORT = os.getenv("REASONING_EFFORT", "none")
+
+
+def sampling_params(model, temperature=None, seed=None):
+    """Sampling kwargs for a chat.completions call, valid for `model`.
+
+    Verified against the API 2026-12-24: gpt-6-luna and gpt-6.1-terra accept
+    temperature/seed only when reasoning_effort is "none"; otherwise a
+    non-default temperature is a 400. gpt-4-family models reject
+    reasoning_effort. Detected from the name so a model rollback is one env var.
+    """
+    params = {}
+    if model.startswith(("gpt-5", "gpt-6")):
+        params["reasoning_effort"] = REASONING_EFFORT
+        if REASONING_EFFORT != "none":
+            return params
+    if temperature is not None:
+        params["temperature"] = temperature
+    if seed is not None:
+        params["seed"] = seed
+    return params
+
+
 GRADE_MIN_RELEVANCE = 0.5
 HYBRID_ALPHA = 0.5
 
@@ -205,10 +235,8 @@ SEMANTIC_CACHE_SIZE = 512
 # Superseded by LISTING_MAX_RESULTS / LISTING_SNIPPET_SENTENCES below, which the
 # merged metadata listing uses. Kept only if something still imports them.
 
-# NOTE: PLAN_TEMPERATURE / JUDGE_TEMPERATURE are RETAINED ONLY for a rollback to
-# the gpt-4o family. gpt-5-mini rejects the parameter, so neither is sent while
-# PLAN_MODEL/JUDGE_MODEL point at it. Worth recording why the determinism
-# argument they were added for did not survive contact with reality: measured on
+# NOTE: sent via sampling_params(), which drops them for a model that would
+# reject them. Temperature 0 reduces flakiness but does not remove it: measured on
 # gpt-4o-mini at temperature 0.0, plan_queries returned collection=None on one
 # run of "return the first 5 chapters from Prema Vahini" and "Prema Vahini" on
 # the next two. Temperature 0 is not determinism.
