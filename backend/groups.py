@@ -19,7 +19,7 @@ the shared Weaviate instance. ``app.py`` only adapts HTTP to these methods.
 import logging
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.]{3,20}$")
 
@@ -56,6 +56,13 @@ def _parse_iso(value):
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+EMAIL_RE = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\".]{2,}$")
+
+# Invitations one person can send per day to addresses without an account. Each
+# one emails a stranger, so this keeps the site from being used to send spam.
+MAX_NEW_EMAIL_INVITES_PER_DAY = 30
 
 
 def normalise_username(value):
@@ -204,6 +211,36 @@ class Groups:
 
     # ---- membership --------------------------------------------------------
 
+    def _claim_invites(self, email):
+        """Attach invitations sent before this account existed.
+
+        Those are stored under the lowercased address, but an account keeps the
+        capitalisation it was registered with."""
+        lower = email.lower()
+        if lower == email or self.get_user(lower):
+            return
+        for m in self.repo.find("GroupMember", user_email=lower):
+            if m.get("status") == "invited" and not self._member(m["group_id"], email):
+                self.repo.update("GroupMember", m["id"], {"user_email": email})
+
+    def _email_target(self, inviter, query):
+        """Someone to invite by email who has no account yet."""
+        address = (query or "").strip().lower()
+        if "@" not in address or address.startswith("@"):
+            raise GroupError(404, "There's no Ask Sai Vidya user with that username. "
+                                  "To invite someone new, enter their email address.")
+        if len(address) > 254 or not EMAIL_RE.match(address):
+            raise GroupError(400, "That doesn't look like a valid email address.")
+        since = _now() - timedelta(days=1)
+        recent = 0
+        for m in self.repo.find("GroupMember", invited_by=inviter):
+            sent_at = _parse_iso(m.get("created_at"))
+            if sent_at and sent_at > since and not self.get_user(m["user_email"]):
+                recent += 1
+        if recent >= MAX_NEW_EMAIL_INVITES_PER_DAY:
+            raise GroupError(429, "You've invited a lot of new people today. Please try again tomorrow.")
+        return {"email": address}
+
     def _member(self, group_id, email):
         rows = self.repo.find("GroupMember", group_id=group_id, user_email=email, limit=5)
         return rows[0] if rows else None
@@ -273,6 +310,7 @@ class Groups:
     # ---- groups ------------------------------------------------------------
 
     def list_for(self, email):
+        self._claim_invites(email)
         groups, invites = [], []
         for m in self.repo.find("GroupMember", user_email=email):
             group = self.repo.get("StudyGroup", m["group_id"])
@@ -356,9 +394,9 @@ class Groups:
 
     def invite(self, group_id, email, query):
         group, _ = self.require_active_member(group_id, email)
-        target = self.lookup_user(query)
-        if not target:
-            raise GroupError(404, "There's no Ask Sai Vidya user with that username or email.")
+        # No account needed: they're asked to sign in when they open the link,
+        # and the invitation is waiting under their email address.
+        target = self.lookup_user(query) or self._email_target(email, query)
         target_email = target["email"]
         existing = self._member(group_id, target_email)
         if existing and existing.get("status") == "active":
@@ -369,7 +407,7 @@ class Groups:
             "group_id": group_id,
             "user_email": target_email,
             "username": target.get("username") or "",
-            "display_name": self.display_name(target),
+            "display_name": self.display_name(target) if target.get("id") else target_email,
             "role": "member",
             "status": "invited",
             "invited_by": email,
@@ -389,6 +427,7 @@ class Groups:
         return self._member_out(props)
 
     def respond(self, group_id, email, accept):
+        self._claim_invites(email)
         group = self._require_group(group_id)
         member = self._member(group_id, email)
         if not member or member.get("status") != "invited":
