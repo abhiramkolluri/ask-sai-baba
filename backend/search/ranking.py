@@ -40,8 +40,7 @@ from .config import (
     RERANK_KEEP,
     GRADE_MODEL,
     JUDGE_MODEL,
-    REASONING_EFFORT,
-    JUDGE_IS_REASONING,
+    sampling_params,
     JUDGE_TEMPERATURE,
     GRADE_MIN_RELEVANCE,
     GRADE_BATCH_SIZE,
@@ -285,8 +284,7 @@ def _grade_one_batch(query, passages):
                 {"role": "user", "content": "\n".join(lines)},
             ],
             response_format={"type": "json_object"},
-            **({"reasoning_effort": REASONING_EFFORT} if JUDGE_IS_REASONING
-               else {"temperature": JUDGE_TEMPERATURE}),
+            **sampling_params(JUDGE_MODEL, JUDGE_TEMPERATURE),
         )
         raw = (response.choices[0].message.content or "").strip()
         if raw.startswith("```"):
@@ -432,8 +430,7 @@ def grade_and_quote_passages(query: str, passages: List[Dict[str, Any]], trace_o
                 {"role": "user", "content": user_content},
             ],
             response_format={"type": "json_object"},
-            **({"reasoning_effort": REASONING_EFFORT} if JUDGE_IS_REASONING
-               else {"temperature": JUDGE_TEMPERATURE}),
+            **sampling_params(JUDGE_MODEL, JUDGE_TEMPERATURE),
         )
         raw = (response.choices[0].message.content or "").strip()
         if raw.startswith("```"):
@@ -489,7 +486,7 @@ def grade_and_quote_passages(query: str, passages: List[Dict[str, Any]], trace_o
 def grade_passages(query: str, candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """LLM relevance grade: keep only passages that directly answer the query.
 
-    A single batched gpt-4o-mini call in JSON mode. On any parse/API failure the
+    A single batched GRADE_MODEL call in JSON mode. On any parse/API failure the
     reranked candidates are returned unfiltered rather than crashing.
     """
     if not candidates:
@@ -516,6 +513,7 @@ def grade_passages(query: str, candidates: List[Dict[str, Any]]) -> List[Dict[st
                 {"role": "user", "content": user_content},
             ],
             response_format={"type": "json_object"},
+            **sampling_params(GRADE_MODEL),
         )
         raw = (response.choices[0].message.content or "").strip()
         # Strip code fences defensively before parsing.
