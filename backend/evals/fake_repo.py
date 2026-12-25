@@ -1,4 +1,4 @@
-"""In-memory stand-in for groups.WeaviateRepo, shared by the group tests."""
+"""In-memory stand-in for groups.DatabaseRepo, shared by the group tests."""
 import uuid
 
 

@@ -295,7 +295,7 @@ def plan_queries(message: str, history=None, trace_out=None) -> list:
         single-query plan from a planner crash;
       - ``trace_out['occasion']`` is set to the occasion/festival name when the
         message asks for discourses from a specific occasion (e.g. "Dasara"),
-        which the pipeline turns into a Weaviate metadata filter;
+        which the pipeline turns into a database metadata filter;
       - ``trace_out['intent']`` is set to "factual" when the message is a
         biographical/factual question the discourse search can't directly answer,
         so the UI can show an honest note.
@@ -425,20 +425,20 @@ def plan_queries(message: str, history=None, trace_out=None) -> list:
             'ENTITIES: list any specific named people, places, texts, org terms, or festivals mentioned '
             '(e.g. ["Easwaramma"], ["Bhagavad Geetha"], ["Nine Point Code of Conduct"]); [] if none. '
             # FILTERS are not listing-only: a topic question constrained by
-            # metadata ("what does the Geeta Vahini say about karma") keeps its
+            # metadata ("what does the Gita Vahini say about karma") keeps its
             # intent and gains a filter, which narrows retrieval instead of
             # replacing it.
             'FILTERS: set a filter ONLY when the user states it as a CONSTRAINT. A scripture or place '
             'named as SUBJECT MATTER is not a filter: "teachings of the Gita", "discourses about '
-            'Brindavan\'s beauty" -> no filters. But naming a book as the SOURCE ("what does the Geeta '
+            'Brindavan\'s beauty" -> no filters. But naming a book as the SOURCE ("what does the Gita '
             'Vahini say about X", "in the Prema Vahini") IS a book filter, and a place where discourses '
             'were DELIVERED ("in Brindavan", "at Kodaikanal") IS a location filter. Note "the Gita" / '
-            '"Bhagavad Gita" is the scripture Swami comments on, NOT the book "Geeta Vahini" — only an '
+            '"Bhagavad Gita" is the scripture Swami comments on, NOT the book "Gita Vahini" — only an '
             'explicit Vahini reference filters. Ordinals are 1-based chapters: "first five" -> '
             'chapter_start 1, chapter_end 5; "chapter 3" -> 3 and 3. Decades expand: "the 1970s" -> '
             'year_start 1970, year_end 1979; "from 1976" -> 1976 and 1976. location/occasion take one '
             'lowercase keyword spelled as the corpus spells it ("shivarathri", "dasara", "onam", '
-            '"ugadi"). Map book names onto the EXACT strings listed below ("Gita Vahini" -> "Geeta '
+            '"ugadi"). Map book names onto the EXACT strings listed below ("Geeta Vahini" -> "Gita '
             'Vahini"); if the book is not in the list, leave book null and keep the phrase in queries. '
             '"limit" is the count implied ("first 5" -> 5), else null. "sort" is "chapter" for '
             'within-book order, "date" for chronological, else null. "list_order" is "first", "last", '
@@ -630,10 +630,10 @@ def _validate_filters(raw, catalog=None, message=""):
         if value:
             filters[prop] = value
 
-    # "the Gita" / "Bhagavad Gita" is the scripture Swami COMMENTS ON; "Geeta
+    # "the Gita" / "Bhagavad Gita" is the scripture Swami COMMENTS ON; "Gita
     # Vahini" is his own book about it. The router conflates them — the prompt
     # says so explicitly and it still filtered "what does the Gita teach about
-    # karma?" down to the Geeta Vahini, which silently hides the rest of the
+    # karma?" down to the Gita Vahini, which silently hides the rest of the
     # corpus from a question about the scripture. Settled in code: the book
     # filter survives only if the user actually wrote "Vahini".
     # Same confusion for festivals and places: an occasion/location named as the
@@ -649,9 +649,9 @@ def _validate_filters(raw, catalog=None, message=""):
     # second-guess, and dropping the filter by default would discard a correctly
     # extracted book. Caught by test_router_unit, which validates filters
     # directly and passes no message.
-    if (message and filters.get("book") == "Geeta Vahini"
+    if (message and filters.get("book") == "Gita Vahini"
             and not re.search(r"vahini", message, re.I)):
-        logging.info("router: dropped Geeta Vahini book filter — no 'Vahini' in the message")
+        logging.info("router: dropped Gita Vahini book filter — no 'Vahini' in the message")
         for key in ("book", "chapter_start", "chapter_end", "volume"):
             filters.pop(key, None)
 

@@ -574,7 +574,7 @@ def aggregate_to_discourses(graded: List[Dict[str, Any]], limit: int) -> List[Di
         matched_passage = passage.get("content", "")
         discourses.append({
             "_id": article_id,
-            # Weaviate UUID of the passage this citation came from. Carried so the
+            # the database UUID of the passage this citation came from. Carried so the
             # deferred-grading path can hand it back to /search/verify and have the
             # server re-fetch exactly this passage — keeping phase 2 stateless
             # rather than parking candidates in per-process memory.

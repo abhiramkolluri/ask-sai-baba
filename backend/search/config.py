@@ -6,7 +6,7 @@ top-level ``chat.py`` — import their client and constants from here, so there 
 exactly one OpenAI client instance and one logging configuration across the
 backend.
 
-Nothing in here talks to Weaviate or OpenAI at call time; it only *constructs*
+Nothing in here talks to the database or OpenAI at call time; it only *constructs*
 the client and *declares* the constants. Keeping it dependency-free is what lets
 every other module import from it without risking a circular import.
 """
@@ -45,6 +45,11 @@ if not openai_api_key:
 # ceiling and bound each call so a hang can't blow the API Gateway budget.
 openai_client = OpenAI(api_key=openai_api_key, max_retries=3, timeout=20.0)
 
+# Embeds each search question (search/pg_library.py) with the model the library was
+# embedded with. Without VOYAGE_API_KEY no search by meaning can run.
+import voyageai  # noqa: E402
+voyage_client = voyageai.Client(api_key=os.getenv("VOYAGE_API_KEY"), max_retries=2, timeout=10)
+
 
 # ===========================================================================
 # Passage-search pipeline configuration
@@ -71,14 +76,14 @@ RERANK_PROVIDER = os.getenv("RERANK_PROVIDER", "voyage")
 
 # Bound external calls so a hang or blip can't run past the API Gateway timeout.
 # COHERE_TIMEOUT closes the observed 97s rerank hang (client had no timeout);
-# WEAVIATE_RETRY_ATTEMPTS retries transient Weaviate connection drops before the
+# DATABASE_RETRY_ATTEMPTS retries transient the database connection drops before the
 # pipeline reports an honest service error rather than a false empty result.
 COHERE_TIMEOUT = 5
 # voyageai.Client defaults to max_retries=0 and no timeout; both are set
 # explicitly so a transient blip retries and a hang stays inside our budget.
 VOYAGE_TIMEOUT = 5
 VOYAGE_MAX_RETRIES = 2
-WEAVIATE_RETRY_ATTEMPTS = 2
+DATABASE_RETRY_ATTEMPTS = 2
 
 # Decoding settings for every pipeline LLM call (planning, grading, follow-ups).
 # temperature=0 plus a fixed seed makes repeat runs of the same query return the
@@ -215,12 +220,6 @@ KEYWORD_OVERFETCH = 60
 # literal result. Thresholding on DISCOURSES, not passages, is also what lets
 # assess_quality call this route "strong" without inventing a BM25-scale bar.
 KEYWORD_MIN_DISCOURSES = 3
-
-# Which Weaviate collection the passage pipeline reads. Phase 3 re-embeds the
-# corpus into "Passage_v2" (Cohere embed-v4) alongside the original "Passage"
-# (OpenAI text-embedding-3-large); flip this to cut over after the eval harness
-# confirms the new embeddings win, or flip back to roll back instantly.
-PASSAGE_COLLECTION = "Passage"
 
 # Server-side result cache for repeated questions. ON: an audit of 3,549 logged
 # questions found 56% of all traffic is a repeat of a question already asked, and

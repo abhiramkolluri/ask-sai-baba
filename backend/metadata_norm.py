@@ -8,7 +8,7 @@ its own name ('SSS, Vol 14Disc. 10'), and several book families embed their year
 rely on.
 
 Shared by backfill_metadata.py, ingest_vahinis.py, chunk_articles.py, and
-search/listing.py. No Weaviate or OpenAI dependencies — keep it importable
+search/listing.py. No the database or OpenAI dependencies — keep it importable
 everywhere without side effects.
 """
 
@@ -29,6 +29,8 @@ _MONTHS = {
 }
 
 SSS_BOOK = "Sathya Sai Speaks"
+# Discourses stored as Sathya Sai Speaks that are in none of its volumes.
+UNPUBLISHED_BOOK = "Unpublished Discourses"
 
 
 def normalize_collection(collection_name):
@@ -95,7 +97,7 @@ _SLUG_STOPWORDS = frozenset({
 
 def slug_key(text):
     """Stopword-stripped kebab key for fuzzy title/slug matching across sites
-    (saispeaks slugs drop articles/prepositions that ssssahitya keeps):
+    (some addresses drop articles and prepositions that others keep):
     'Women Are The Embodiments Of Nobility' and
     'women-are-embodiments-nobility' both -> 'women-are-embodiments-nobility'.
     """

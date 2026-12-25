@@ -1,12 +1,12 @@
 """Corpus catalog — the normalized metadata vocabulary the query router needs.
 
 The router must map user phrasing ("the Gita Vahini") onto the corpus's
-canonical values ("Geeta Vahini"), so its prompt is grounded in the actual
+canonical values ("Gita Vahini"), so its prompt is grounded in the actual
 distinct ``book`` values, the year span, and the common location/occasion
-keywords. This module fetches those once per process from Weaviate (cheap
+keywords. This module fetches those once per process from the database (cheap
 aggregates over ~1,350 articles), caches them for ``CATALOG_TTL_SECONDS``, and
 NEVER raises — on any failure it serves a static fallback of the known book
-families so the router keeps working without Weaviate.
+families so the router keeps working without the database.
 
 The catalog reads the ``book``/``year`` properties written by
 ``backfill_metadata.py``; until that has run, the aggregate comes back empty
@@ -20,22 +20,18 @@ from collections import Counter
 
 from .config import CATALOG_TTL_SECONDS
 
-# Book names must match the corpus exactly (note: "Geeta", not "Gita").
+# Book names must match the library exactly.
 # VAHINI_BOOKS is also the collections-index grouping source (collections_index.py).
 VAHINI_BOOKS = [
-    "Bhagavata Vahini", "Dharma Vahini", "Dhyana Vahini", "Geeta Vahini",
+    "Bhagavatha Vahini", "Dharma Vahini", "Dhyana Vahini", "Gita Vahini",
     "Jnana Vahini", "Leela Kaivalya Vahini", "Prasanthi Vahini",
-    "Prashnottara Vahini", "Prema Vahini", "Ramakatha Rasavahini",
-    "Sandeha Nivarini", "Sathya Sai Vahini", "Sutra Vahini",
-    "Upanishad Vahini", "Vidya Vahini",
+    "Prasnothara Vahini", "Prema Vahini", "Ramakatha Rasa Vahini, Vol 1",
+    "Ramakatha Rasa Vahini, Vol 2", "Sandeha Nivarini", "Sri Sathya Sai Vahini",
+    "Sutra Vahini", "Upanishad Vahini", "Vidya Vahini",
 ]
 
-# Served when Weaviate is unreachable or the backfill has not run yet.
-STATIC_BOOKS = VAHINI_BOOKS + [
-    "Chinna Katha", "Sathya Sai Speaks", "Summer Showers",
-    "Sai Echoes from Kodai Hills", "Monsoon Showers",
-    "Ati Rudra Maha Yajna", "Women's Role in Rejuvenating the Culture of Bharat",
-]
+# Served when the database is unreachable.
+STATIC_BOOKS = VAHINI_BOOKS + ["Sathya Sai Speaks", "Summer Showers", "SSIO Guidelines", "Nine Point Code of Conduct"]
 
 _STATIC_CATALOG = {
     "books": {name: None for name in STATIC_BOOKS},  # book -> chapter count (unknown)
@@ -63,7 +59,7 @@ def _keyword_counts(values):
 
 
 def _fetch_catalog():
-    from weaviate_client import get_client
+    from db import get_client
 
     client = get_client()
     articles = client.collections.get("Article")
@@ -124,7 +120,8 @@ def canonical_book(name, catalog=None):
         return None
     catalog = catalog or get_catalog()
     by_lower = {b.lower(): b for b in catalog["books"]}
-    return by_lower.get(name.strip().lower())
+    key = name.strip().lower()
+    return by_lower.get(key)
 
 
 def format_catalog_for_prompt(catalog=None):
@@ -135,13 +132,13 @@ def format_catalog_for_prompt(catalog=None):
     lines.append(", ".join(books))
     lines.append(
         '"Sathya Sai Speaks" is a multi-volume discourse anthology — set `volume` '
-        "when the user names one. The year-based series (Summer Showers, Sai Echoes "
-        "from Kodai Hills, etc.) are filtered by `year_start`/`year_end`, not by volume."
+        "when the user names one. Summer Showers, the year-based series, is filtered by "
+        "`year_start`/`year_end`, not by volume."
     )
     if catalog.get("year_min") and catalog.get("year_max"):
         lines.append(
             f"Dated discourses span {catalog['year_min']}-{catalog['year_max']}; "
-            "the Vahinis and Chinna Katha are undated books."
+            "the Vahinis are undated books."
         )
     if catalog.get("locations"):
         lines.append("Common location keywords: " + ", ".join(catalog["locations"][:20]))

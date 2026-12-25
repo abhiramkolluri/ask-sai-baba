@@ -20,12 +20,13 @@ We never fabricate a fact: a "gap" returns nothing to say plus an honest note; a
 import json
 import logging
 
-from weaviate_client import get_client
-from weaviate.classes.query import MetadataQuery
+from db import get_client, run
+from .bm25 import postings, words
+from .pg_library import embed_query, vector_text
 from .citation import citation_fields
 from .ranking import select_best_sentences
 from .resilience import with_retries, PipelineServiceError
-from .config import WEAVIATE_RETRY_ATTEMPTS
+from .config import HYBRID_ALPHA, DATABASE_RETRY_ATTEMPTS
 
 # Minimum hybrid score for an Entity match to be trusted; below this we treat the
 # question as a "miss" and fall back to semantic search rather than force a guess.
@@ -73,11 +74,38 @@ def _article_to_result(obj):
     }
 
 
+_entities = {"rows": None, "words": None}
+
+
+def best_entity(text):
+    """(fields, score) of the closest entity by meaning and keywords, or None. There are
+    about a thousand and they change only with the library, so they stay in memory."""
+    if _entities["rows"] is None:
+        rows = run("SELECT id, name, aliases, summary, entity_type, canonical_article_ids, in_corpus FROM entities ORDER BY id")
+        _entities["words"] = postings((i, " ".join(filter(None, (r["name"], r["aliases"], r["summary"])))) for i, r in enumerate(rows))
+        _entities["rows"] = rows
+    rows = _entities["rows"]
+    if not rows:
+        return None
+    near = {r["id"]: r["s"] for r in run("SELECT id, 1 - (embedding <=> %s::halfvec) AS s FROM entities", (vector_text(embed_query(text)),))}
+    meaning = [near[r["id"]] for r in rows]
+    literal = [0.0] * len(rows)
+    for w in set(words(text)):
+        for i, s in zip(*_entities["words"].get(w, ((), ()))):
+            literal[i] += s
+    def scaled(v):
+        low, high = min(v), max(v)
+        return [(x - low) / (high - low) if high > low else 0.0 for x in v]
+    score = [HYBRID_ALPHA * a + (1 - HYBRID_ALPHA) * b for a, b in zip(scaled(meaning), scaled(literal))]
+    best = max(range(len(rows)), key=score.__getitem__)
+    return rows[best], score[best]
+
+
 def lookup_entity(query, entities=None):
     """Look the question up in the Entity collection.
 
     Returns a dict: {"status": "hit"|"gap"|"miss", "entity": name|None,
-    "results": [...]}. On any Weaviate failure raises PipelineServiceError so the
+    "results": [...]}. On any the database failure raises PipelineServiceError so the
     caller surfaces an honest service error (never a false empty)."""
     # Search by the raw question plus any named entities the router pulled out.
     search_text = query
@@ -85,26 +113,16 @@ def lookup_entity(query, entities=None):
         search_text = query + " " + " ".join(entities)
 
     def _run():
-        client = get_client()
-        if not client:
-            raise RuntimeError("Weaviate client unavailable for entity lookup")
-        col = client.collections.get("Entity")
-        return col.query.hybrid(
-            query=search_text,
-            limit=1,
-            return_metadata=MetadataQuery(score=True),
-        )
+        return best_entity(search_text)
 
-    resp = with_retries(_run, attempts=WEAVIATE_RETRY_ATTEMPTS, what="Entity lookup")
-    if not resp.objects:
+    resp = with_retries(_run, attempts=DATABASE_RETRY_ATTEMPTS, what="Entity lookup")
+    if not resp:
         return {"status": "miss", "entity": None, "results": []}
 
-    match = resp.objects[0]
-    score = match.metadata.score or 0.0
+    props, score = resp
     if score < ENTITY_MATCH_MIN_SCORE:
         return {"status": "miss", "entity": None, "results": []}
 
-    props = match.properties
     name = props.get("name", "")
 
     # Precision guard against BM25 false matches: an entity is only accepted when
@@ -160,7 +178,7 @@ def lookup_entity(query, entities=None):
                 out.append(_article_to_result(obj))
         return out
 
-    results = with_retries(_fetch, attempts=WEAVIATE_RETRY_ATTEMPTS, what="Entity article fetch")
+    results = with_retries(_fetch, attempts=DATABASE_RETRY_ATTEMPTS, what="Entity article fetch")
     if not results:
         # The entity pointed at articles that no longer exist -> treat as a miss
         # so the semantic route still tries.

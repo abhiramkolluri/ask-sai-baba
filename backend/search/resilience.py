@@ -1,4 +1,4 @@
-"""Small retry helper for the pipeline's external calls (OpenAI, Weaviate, Cohere).
+"""Small retry helper for the pipeline's external calls (OpenAI, the database, Cohere).
 
 Real-traffic replay showed the pipeline had no resilience to transient API blips:
 every stage swallowed its exception and returned degraded output (planner -> raw

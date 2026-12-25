@@ -4,6 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
+> **Since December 2026 the app runs on Railway with Postgres, not AWS with Weaviate.** All database
+> access goes through `db.py`, and passage search through `search/pg_library.py`; read
+> `ingestion/LIBRARY.md` first. `weaviate_client.py` remains only for old ingestion scripts. Where the
+> text below says Weaviate, Elastic Beanstalk or API Gateway, it describes the previous setup. Required
+> settings now include `DATABASE_URL`, `DATABASE_CA` (or `DATABASE_CA_PEM`), `VOYAGE_API_KEY` and, for
+> email, `RESEND_API_KEY`.
+
 Flask backend for "Ask Sai Vidya" — an AI search/Q&A service over a corpus of Sai Baba discourses. It combines Weaviate hybrid search (semantic + keyword) with OpenAI for answer generation, and persists users, chats, saved discourses, and feedback in **Weaviate collections** (not MongoDB — despite README mentions, the live storage layer is Weaviate; see `weaviate_client.py::init_schema`).
 
 The deployed topology is **AWS API Gateway → Elastic Beanstalk (Flask/WSGI)**. The README's Docker/Railway sections are legacy and not how this is shipped — ignore them for deployment.
@@ -72,7 +79,7 @@ python evals/eval_ragas.py --baseline evals/eval_baseline.json  # PASS/FAIL vs t
 
 **These are routes, so they 404 *through API Gateway* until the spec is regenerated** — `python infra/generate_openapi.py` then `./infra/sync_gateway.sh`. The frontend's Collections tab renders "Collections are temporarily unavailable" for any non-200, which is what a missing route looks like from the client.
 
-Corpus ingestion/backfill lives in `ingest_sss.py`, `ingest_vahinis.py`, `backfill_metadata.py` and `metadata_norm.py`. These write the `book` / `volume` / `year` / `chapter_index` fields that the listing route, the metadata filters and the Collections index all read — none of that works on a corpus that has not been backfilled.
+Corpus ingestion/backfill lives in `ingest_vahinis.py`, `backfill_metadata.py` and `metadata_norm.py`. These write the `book` / `volume` / `year` / `chapter_index` fields that the listing route, the metadata filters and the Collections index all read — none of that works on a corpus that has not been backfilled.
 
 ### Routing changes — `eval_router.py`
 
@@ -112,7 +119,7 @@ eb deploy <env>                 # asv-dev (staging) or asv-prod (production)
 
 ## Study groups & usernames
 
-`groups.py` holds all study-group logic behind a five-method storage interface (`WeaviateRepo`: insert/update/delete/get/find); `app.py` routes under `/groups/*` and `/users/*` are thin adapters, and `GroupError` maps to the HTTP status via `@app.errorhandler`. Collections: `StudyGroup`, `GroupMember` (status invited|active|declined|left|removed), `GroupDiscourse`, `GroupAnnotation` (**one row per highlight/comment** — not a JSON array, so concurrent members don't overwrite each other), `GroupThread`, `GroupActivity`. All are created with `Vectorizer.none()` and FIELD-tokenized key properties (`weaviate_client.py::STUDY_GROUP_COLLECTIONS`).
+`groups.py` holds all study-group logic behind a five-method storage interface (`DatabaseRepo`: insert/update/delete/get/find); `app.py` routes under `/groups/*` and `/users/*` are thin adapters, and `GroupError` maps to the HTTP status via `@app.errorhandler`. Collections: `StudyGroup`, `GroupMember` (status invited|active|declined|left|removed), `GroupDiscourse`, `GroupAnnotation` (**one row per highlight/comment** — not a JSON array, so concurrent members don't overwrite each other), `GroupThread`, `GroupActivity`. All are created with `Vectorizer.none()` and FIELD-tokenized key properties (`weaviate_client.py::STUDY_GROUP_COLLECTIONS`).
 
 Invites email the invitee: `Groups(repo, on_invite=...)` calls `app.py::send_group_invite_email` after the invite row is stored. It reuses the Flask-Mail (Gmail SMTP, `MAIL_*` env) setup from password reset, sends in a background thread, and swallows errors, so a mail failure never fails or slows the invite. Links use `_public_frontend_url()` (`FRONTEND_PUBLIC_URL`, else the asksaividya.com entry of `FRONTEND_URL`). Group and display names are user input: escape them in the HTML.
 
@@ -120,7 +127,7 @@ Invites email the invitee: `Groups(repo, on_invite=...)` calls `app.py::send_gro
 - Every group route 404s for non-members (`require_active_member`), so group ids can't be probed. An annotation can be edited only by its author and deleted by its author or the group's owner; only the owner can remove a discourse, since that deletes everyone's annotations on it.
 - Personal notes stay private: adding a saved discourse copies its highlights only with `include_annotations: true`, which the dialog's checkbox (off by default) sends.
 - `UserAccount.username` (FIELD, lowercase, `^[a-z0-9_.]{3,20}$`). Google sign-in now upserts a `UserAccount` row (`_record_google_user`) — before this, Google users had none and couldn't be invited.
-- `WeaviateRepo.find` re-checks equality in Python, because older properties such as `UserAccount.email` are word-tokenized and `equal()` on them is a token-bag match.
+- `DatabaseRepo.find` re-checks equality in Python, because older properties such as `UserAccount.email` are word-tokenized and `equal()` on them is a token-bag match.
 - Slides (`group_files.py`): `GroupFolder`/`GroupFile` rows, with the files in a private S3 bucket. Browsers PUT/GET them directly through signed links (`POST /files` reserves, `POST /files/<id>/complete` publishes), so they never pass through API Gateway or the app server. Keep `FileStore` to signed PUT/GET, HEAD and DELETE so it can move to another S3-compatible service by changing `FILES_S3_*`. `infra/setup_group_files.sh` creates the bucket.
 - Tests: `venv/bin/python evals/test_groups.py` and `evals/test_group_files.py` (in-memory repo, no network).
 
