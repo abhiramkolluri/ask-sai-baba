@@ -56,13 +56,16 @@ def _build_index() -> Dict[str, Any]:
     sssio: Dict[str, int] = {}
     sss_volumes: Dict[int, List[Optional[int]]] = {}  # volume -> each discourse's year
     series: Dict[tuple, int] = {}  # (book, year) -> count
+    topics: Dict[str, int] = {}
     strays = 0
     total = 0
 
-    for obj in articles.iterator(return_properties=["book", "volume", "year", "date", "link"]):
+    for obj in articles.iterator(return_properties=["book", "volume", "year", "date", "link", "tags"]):
         props = obj.properties or {}
         book = (props.get("book") or "").strip()
         total += 1
+        for tag in props.get("tags") or []:
+            topics[tag] = topics.get(tag, 0) + 1
         if book in _VAHINI_SET:
             vahinis[book] = vahinis.get(book, 0) + 1
         elif book == SSS_BOOK:
@@ -117,6 +120,9 @@ def _build_index() -> Dict[str, Any]:
         # Beside `sections`, not in it, so a client that lists every section
         # does not show each discourse's volume and year as separate books.
         "sathya_sai_speaks_volumes": volume_entries,
+        # Sai Rhythms' own topic tags, the most used first. A talk can have several.
+        "topics": [{"name": name, "count": count}
+                   for name, count in sorted(topics.items(), key=lambda t: (-t[1], t[0].lower()))],
         "sections": {
             "vahinis": [
                 {"key": _slug(book), "title": book, "book": book, "count": count}
@@ -160,6 +166,12 @@ def get_collections_index(force: bool = False) -> Dict[str, Any]:
         raise
 
 
+def known_topic(name) -> Optional[str]:
+    """A topic as the library spells it, or None."""
+    wanted = str(name or "").strip().lower()
+    return next((t["name"] for t in get_collections_index()["topics"] if t["name"].lower() == wanted), None)
+
+
 # One fetch covers the whole corpus with headroom — needed both for the
 # no-book search-index path and for Sathya Sai Speaks (500+ rows even for a
 # single facet like "undated"); per-collection queries just return fewer rows.
@@ -195,10 +207,11 @@ def _volume_order(chapters: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def list_collection_chapters(book: Optional[str] = None, volume: Optional[int] = None,
                              year: Optional[int] = None,
-                             undated: bool = False) -> List[Dict[str, Any]]:
+                             undated: bool = False, topic: Optional[str] = None) -> List[Dict[str, Any]]:
     """Discourses in reading order — metadata only, no content.
 
-    With `book`, one collection's chapters; without it, the entire corpus
+    With `book`, one collection's chapters; with `topic`, the talks Sai Rhythms
+    gives that tag, from every collection; with neither, the entire corpus
     (lean rows powering the Collections search bar client-side). `undated`
     keeps only rows with no year — the database can't filter on null without
     null-indexing, so the book's rows are fetched and filtered in Python
@@ -217,6 +230,8 @@ def list_collection_chapters(book: Optional[str] = None, volume: Optional[int] =
     filters: Dict[str, Any] = {}
     if book:
         filters["book"] = book
+    if topic:
+        filters["topic"] = topic
     in_python = book == SSS_BOOK
     if volume is not None and not in_python:
         filters["volume"] = volume
@@ -230,7 +245,7 @@ def list_collection_chapters(book: Optional[str] = None, volume: Optional[int] =
         limit=_FETCH_LIMIT,
         return_properties=["title", "date", "occasion", "location",
                            "chapter_index", "collection_name",
-                           "book", "volume", "year", "link"],
+                           "book", "volume", "year", "link", "tags"],
     )
 
     def sort_key(obj):
@@ -259,6 +274,7 @@ def list_collection_chapters(book: Optional[str] = None, volume: Optional[int] =
             "location": props.get("location", "") or "",
             "collection": props.get("collection_name", "") or "",
             "year": _year(props, cite),
+            "topics": props.get("tags") or [],
             **cite,
         })
     if not in_python:

@@ -52,7 +52,7 @@ from .listing import list_discourses
 from .keyword import keyword_search
 
 # Collections browsing — grouped corpus index + per-collection chapter lists.
-from .collections_index import get_collections_index, list_collection_chapters
+from .collections_index import get_collections_index, known_topic, list_collection_chapters
 
 # Stage 3 — rerank, grade, aggregate.
 from .ranking import (
@@ -89,6 +89,7 @@ __all__ = [
     "list_discourses",
     "get_collections_index",
     "list_collection_chapters",
+    "known_topic",
     "build_passage_filter",
     "check_vector_store_health",
     "search_passages",

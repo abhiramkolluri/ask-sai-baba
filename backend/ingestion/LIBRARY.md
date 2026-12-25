@@ -8,6 +8,8 @@ the Nine Point Code of Conduct: 2,272 texts in 22,368 passages. It lives in Post
 2. `embed_sairhythms.py` embeds each passage (title, heading, text) with voyage-4-large.
 3. `add_sssio_texts.py` adds the texts that are not on Sai Rhythms.
 4. `load_postgres.py` replaces the library tables in one transaction.
+5. `load_tags.py` adds Sai Rhythms' topic tags, which `fetch_sairhythms_tags.py` collects (one request every
+   10 seconds, as the site asks). Run it again after step 4, which clears them.
 
 **Search** is half meaning, half keywords (`search/pg_library.py`, `search/bm25.py`). Old titles are
 searched but never shown. On 300 random-sentence searches the right talk came first 143 times, in the

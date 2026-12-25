@@ -96,6 +96,8 @@ def build_passage_filter(filters: Dict[str, Any]):
     for prop in ("location", "occasion"):
         if filters.get(prop):
             clauses.append(Filter.by_property(prop).contains_all(filters[prop].split()))
+    if filters.get("topic"):
+        clauses.append(Filter.by_property("tags").has(filters["topic"]))
     if not clauses:
         return None
     combined = clauses[0]
@@ -317,6 +319,7 @@ def get_full_article(id, collection=None):
             "collection": props.get("collection_name", ""),
             # book, volume, chapter_index and date, for the reader's citation line.
             **citation_fields(props),
+            "topics": props.get("tags") or [],
             "year": int(year) if year is not None else None,
         }
 

@@ -122,6 +122,7 @@ class _Property:
     def like(self, v): return self._f("like", v)
     def contains_any(self, v): return self._f("any", list(v))
     def contains_all(self, v): return self._f("all", list(v))
+    def has(self, v): return self._f("has", v)   # a list field, such as tags, holds this value
 
 
 class Sort:
@@ -148,6 +149,7 @@ def condition(f, column, id_column, args):
     if name is None:
         return f"{id_column} = ANY({arg([str(v) for v in value])}::uuid[])"
     col = column(name, value)
+    if f.op == "has": return f"{arg(value)} = ANY({col})"
     if f.op == "like":
         text = re.sub(r"([\\%_])", r"\\\1", value).replace("*", "%")
         return f"{col} ILIKE {arg(text)}"
