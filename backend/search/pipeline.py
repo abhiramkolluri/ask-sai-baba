@@ -156,7 +156,7 @@ def search_browse(query: str, limit: int = 5, exact_phrase: str = None, allow_em
     # Caller-supplied scope (the Collections UI searching inside one book), as
     # opposed to the filters the router INFERS from the wording. Validated
     # through the same function the router output goes through so the client can
-    # never compose an arbitrary Weaviate filter — unknown keys are dropped.
+    # never compose an arbitrary the database filter — unknown keys are dropped.
     #
     # Deliberately passed with NO `message`: the two guards in _validate_filters
     # that second-guess a book (the Geeta-Vahini drop, the "asks what it MEANS"
@@ -251,7 +251,7 @@ def search_browse(query: str, limit: int = 5, exact_phrase: str = None, allow_em
 
     with StageTimer(trace, "total"):
         # (a) Quoted-phrase shortcut: try exact match first. search_exact's
-        # Weaviate filters are token-based and can return bag-of-words matches
+        # the database filters are token-based and can return bag-of-words matches
         # that never contain the phrase, so each hit is verified with
         # phrase_in_text before we honor the "exact match" claim.
         #
@@ -464,7 +464,7 @@ def search_browse(query: str, limit: int = 5, exact_phrase: str = None, allow_em
             so it times itself into its own stats row rather than a shared trace
             stage (concurrent per-stage sums would overstate real latency).
 
-            A PipelineServiceError (retrieval couldn't reach Weaviate) is caught
+            A PipelineServiceError (retrieval couldn't reach the database) is caught
             here and marked `errored` so one flaky facet doesn't kill a
             multi-facet query; search_browse decides the whole search failed only
             if EVERY facet errored (distinguishing infra failure from empty)."""
@@ -639,7 +639,7 @@ def grade_passages_by_id(query: str, passage_specs, limit: int = 10, return_trac
     passage is still judged against the question it was actually retrieved for
     rather than the raw user message.
 
-    Stateless by design: the passages are re-read from Weaviate rather than held
+    Stateless by design: the passages are re-read from the database rather than held
     in memory between the two calls, so this works across EB instances and
     restarts. Returns the same ``(results, trace)`` shape as ``search_browse`` so
     the client can swap phase 1's provisional list for this one wholesale.

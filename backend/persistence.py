@@ -1,6 +1,6 @@
-"""Weaviate persistence layer — conversation memory and query logging.
+"""the database persistence layer — conversation memory and query logging.
 
-This module holds the thin read/write wrappers over the two Weaviate collections
+This module holds the thin read/write wrappers over the two the database collections
 that store *side-effects of a chat*, as opposed to the discourse corpus that
 search.py reads:
 
@@ -9,33 +9,32 @@ search.py reads:
   - ``UserQuery``    — a low-score audit log of questions whose answers were not
     confidently grounded, kept for later review/eval.
 
-It is deliberately self-contained: it talks only to Weaviate (via
-``weaviate_client.get_client``) and never imports from ``search`` or ``chat``.
+It is deliberately self-contained: it talks only to the database (via
+``db.get_client``) and never imports from ``search`` or ``chat``.
 That keeps the dependency graph one-way — ``chat`` orchestrates both ``search``
 and ``persistence``; neither of those two depends on the other.
 
 Request flow:
-    Frontend → API Gateway → app.py → chat.py → persistence.py → Weaviate
+    Frontend → API Gateway → app.py → chat.py → persistence.py → the database
 """
 
 import json
 import logging
 from datetime import datetime
 
-from weaviate_client import get_client
-from weaviate.classes.query import Filter
+from db import get_client, Filter
 
 
 # ===========================================================================
 # Conversation memory (the ``Conversation`` collection)
 #
-# One Weaviate object per session_id holds the whole exchange as a JSON list in
+# One the database object per session_id holds the whole exchange as a JSON list in
 # the ``messages_json`` property. We load it, append to it, or delete it — there
 # is no per-message object, so "save" is read-modify-write of that one blob.
 # ===========================================================================
 
 def load_conversation_history(session_id: str, user_id: str = None) -> list:
-    """Load previous conversation exchanges from Weaviate."""
+    """Load previous conversation exchanges from the database."""
     try:
         client = get_client()
         conv_col = client.collections.get("Conversation")
@@ -58,7 +57,7 @@ def load_conversation_history(session_id: str, user_id: str = None) -> list:
         return []
 
 def save_conversation_turn(session_id: str, user_id: str, query: str, answer: str):
-    """Save the latest turn to Weaviate."""
+    """Save the latest turn to the database."""
     try:
         client = get_client()
         conv_col = client.collections.get("Conversation")
@@ -117,7 +116,7 @@ def clear_conversation_memory(session_id: str, user_id: str = None):
 # ===========================================================================
 
 def store_new_user_query(query_text, response, get_knowledge, user_email=None):
-    """Log the QA search metadata to Weaviate UserQuery."""
+    """Log the QA search metadata to the database UserQuery."""
     try:
         client = get_client()
         query_col = client.collections.get("UserQuery")

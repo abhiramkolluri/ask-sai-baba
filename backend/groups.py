@@ -11,9 +11,9 @@ array on the discourse like ``SavedDiscourse.highlights_json``. That array is
 saved by replacing it whole, which is last-write-wins: fine for one person,
 but two members editing at once would silently overwrite each other.
 
-Logic lives here behind a tiny storage interface (``WeaviateRepo``) so it can
+Logic lives here behind a tiny storage interface (``DatabaseRepo``) so it can
 be tested against an in-memory fake (``evals/test_groups.py``) without touching
-the shared Weaviate instance. ``app.py`` only adapts HTTP to these methods.
+the shared database. ``app.py`` only adapts HTTP to these methods.
 """
 
 import logging
@@ -69,13 +69,9 @@ def normalise_username(value):
     return (value or "").strip().lstrip("@").lower()
 
 
-class WeaviateRepo:
-    """The five storage operations groups need, over Weaviate collections.
-
-    ``find`` re-checks equality in Python: several existing collections
-    (``UserAccount.email`` among them) use word tokenization, where
-    ``equal("a@b.com")`` is a token-bag match that can also hit "b@a.com".
-    """
+class DatabaseRepo:
+    """The five storage operations groups need. ``find`` re-checks equality in Python,
+    because the database compares text without regard to case."""
 
     def __init__(self, get_client):
         self._get_client = get_client
@@ -104,7 +100,7 @@ class WeaviateRepo:
         return {"id": str(obj.uuid), **obj.properties}
 
     def find(self, coll, sort_desc=None, limit=FIND_LIMIT, **equals):
-        from weaviate.classes.query import Filter, Sort
+        from db import Filter, Sort
         filters = None
         for key, value in equals.items():
             f = Filter.by_property(key).equal(value)

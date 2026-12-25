@@ -1,7 +1,7 @@
 """Listing route — return discourses by METADATA, in order, with no topic.
 
 Covers both shapes of "just show me the discourses":
-  - within a book:  "the first five chapters of Geeta Vahini", "chapter 3 of
+  - within a book:  "the first five chapters of Gita Vahini", "chapter 3 of
     Dhyana Vahini", "discourse 10 of Sathya Sai Speaks volume 14"
   - across the corpus: "all discourses from 1976", "Dasara discourses",
     "discourses given in Brindavan"
@@ -16,12 +16,12 @@ to extract, and it must never be presented as one.
 
 TWO PROPERTIES WORTH KEEPING (each was a regression once):
 
-1. A Weaviate failure RAISES rather than returning []. "No such book" and "we
+1. A the database failure RAISES rather than returning []. "No such book" and "we
    couldn't reach the search service" are different answers and must never be
    conflated — an outage previously surfaced to users as a confident claim that
    we don't hold a book we do hold.
 2. Loosely-spelled book names resolve. The router is grounded in the corpus's
-   real book list (see catalog.py) and normally emits "Geeta Vahini" for "the
+   real book list (see catalog.py) and normally emits "Gita Vahini" for "the
    Gita Vahini", but ``canonical_book`` only matches exact-lowercase, so any
    spelling it doesn't recognise still arrives verbatim and an exact `book`
    equality filter matches nothing. ``_resolve_book_name`` catches those.
@@ -31,12 +31,11 @@ import re
 import logging
 from typing import Any, Dict
 
-from weaviate.classes.query import Filter, Sort
+from db import Filter, Sort, get_client
 
-from weaviate_client import get_client
-from .citation import citation_fields
+from .citation import book_filter, citation_fields, chapter_filters
 from .config import (LISTING_MAX_RESULTS, LISTING_SNIPPET_SENTENCES,
-                     WEAVIATE_RETRY_ATTEMPTS)
+                     DATABASE_RETRY_ATTEMPTS)
 from .ranking import _split_sentences
 from .resilience import with_retries
 
@@ -48,7 +47,7 @@ _LISTING_PROPS = [
 ]
 
 # When date-sorting, matches beyond the returned page still need to be seen to
-# sort correctly (Weaviate can't sort on our parsed date), so fetch this many.
+# sort correctly (the database can't sort on our parsed date), so fetch this many.
 _DATE_SORT_FETCH = 300
 
 
@@ -60,13 +59,10 @@ def build_article_filter(filters: Dict[str, Any]):
         return None
     clauses = []
     if filters.get("book"):
-        clauses.append(Filter.by_property("book").equal(filters["book"]))
+        clauses.append(book_filter(filters["book"]))
     if filters.get("volume") is not None:
         clauses.append(Filter.by_property("volume").equal(filters["volume"]))
-    if filters.get("chapter_start") is not None:
-        clauses.append(Filter.by_property("chapter_index").greater_or_equal(filters["chapter_start"] - 1))
-    if filters.get("chapter_end") is not None:
-        clauses.append(Filter.by_property("chapter_index").less_or_equal(filters["chapter_end"] - 1))
+    clauses += chapter_filters(filters.get("book"), filters.get("chapter_start"), filters.get("chapter_end"))
     if filters.get("year_start") is not None:
         clauses.append(Filter.by_property("year").greater_or_equal(filters["year_start"]))
     if filters.get("year_end") is not None:
@@ -101,7 +97,7 @@ def _known_book_names():
     def _fetch_names():
         client = get_client()
         if not client:
-            raise RuntimeError("Weaviate client unavailable for book resolve")
+            raise RuntimeError("Database unavailable for book resolve")
         articles = client.collections.get("Article")
         names = set()
         for o in articles.query.fetch_objects(
@@ -115,7 +111,7 @@ def _known_book_names():
         return names
 
     try:
-        return with_retries(_fetch_names, attempts=WEAVIATE_RETRY_ATTEMPTS,
+        return with_retries(_fetch_names, attempts=DATABASE_RETRY_ATTEMPTS,
                             what="Book name resolve")
     except Exception as e:
         logging.warning(f"book-name resolve failed: {e}")
@@ -176,7 +172,7 @@ def list_discourses(filters: Dict[str, Any], sort: str = None, limit: int = None
     """Return the discourses a listing plan describes, in reading order.
 
     Returns ``{"status": "found"|"not_found", "book": <resolved>|None,
-    "results": [...]}``. Raises ``PipelineServiceError`` on a Weaviate failure
+    "results": [...]}``. Raises ``PipelineServiceError`` on a database failure
     so the caller reports an honest service error rather than a false empty.
 
     `order` is "first" | "last" | "all" — "the last 3 chapters of Dharma Vahini"
@@ -191,13 +187,15 @@ def list_discourses(filters: Dict[str, Any], sort: str = None, limit: int = None
     sort_by = sort or ("chapter" if filters.get("book") else "date")
     # "last"/"all" need the whole set before slicing, and date order is computed
     # locally (the corpus stores dates as text), so over-fetch except on the one
-    # case Weaviate can bound server-side.
-    fetch = n if (order == "first" and sort_by == "chapter") else _DATE_SORT_FETCH
+    # case the database can bound server-side.
+    # A volume's numbers are partly in the index, so its order is local too.
+    in_volume = filters.get("volume") is not None
+    fetch = n if (order == "first" and sort_by == "chapter" and not in_volume) else _DATE_SORT_FETCH
 
     def _fetch(active_filter):
         client = get_client()
         if not client:
-            raise RuntimeError("Weaviate client unavailable for listing")
+            raise RuntimeError("Database unavailable for listing")
         articles = client.collections.get("Article")
         kwargs = {"filters": active_filter, "limit": fetch,
                   "return_properties": _LISTING_PROPS}
@@ -205,11 +203,11 @@ def list_discourses(filters: Dict[str, Any], sort: str = None, limit: int = None
             kwargs["sort"] = Sort.by_property("chapter_index", ascending=True)
         return articles.query.fetch_objects(**kwargs).objects
 
-    objs = with_retries(lambda: _fetch(flt), attempts=WEAVIATE_RETRY_ATTEMPTS,
+    objs = with_retries(lambda: _fetch(flt), attempts=DATABASE_RETRY_ATTEMPTS,
                         what="Listing")
 
     # Miss on a named book: the router may have emitted a spelling the corpus
-    # does not use ("Gita Vahini" vs "Geeta Vahini"), which an exact `book`
+    # does not use ("Gita Vahini" vs "Gita Vahini"), which an exact `book`
     # equality filter matches nowhere. Resolve and retry once.
     if not objs and filters.get("book"):
         alt = _resolve_book_name(filters["book"])
@@ -218,7 +216,7 @@ def list_discourses(filters: Dict[str, Any], sort: str = None, limit: int = None
             filters["book"] = alt
             retry_filter = build_article_filter(filters)
             objs = with_retries(lambda: _fetch(retry_filter),
-                                attempts=WEAVIATE_RETRY_ATTEMPTS,
+                                attempts=DATABASE_RETRY_ATTEMPTS,
                                 what="Listing (resolved)")
 
     if not objs:
@@ -227,6 +225,11 @@ def list_discourses(filters: Dict[str, Any], sort: str = None, limit: int = None
     if sort_by != "chapter":
         from metadata_norm import date_sort_key
         objs = sorted(objs, key=lambda o: date_sort_key((o.properties or {}).get("date", "")))
+    elif in_volume:
+        def number(obj):
+            index = citation_fields(obj.properties or {})["chapter_index"]
+            return index if index is not None else 10**6
+        objs = sorted(objs, key=number)
 
     if order == "all":
         chosen = objs[:LISTING_MAX_RESULTS]

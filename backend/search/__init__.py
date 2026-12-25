@@ -33,14 +33,12 @@ from .config import (
 # Stage 1 — query planning & routing.
 from .query_planning import expand_short_query, plan_queries, is_keyword_query
 
-# Stage 2 — Weaviate reads & rank fusion.
+# Stage 2 — the database reads & rank fusion.
 from .retrieval import (
     check_vector_store_health,
-    get_embedding,
     search_passages,
     search_passages_keyword,
     search_exact,
-    search_browse_articles_legacy,
     get_full_article,
     build_passage_filter,
     phrase_in_text,
@@ -93,11 +91,9 @@ __all__ = [
     "list_collection_chapters",
     "build_passage_filter",
     "check_vector_store_health",
-    "get_embedding",
     "search_passages",
     "search_passages_keyword",
     "search_exact",
-    "search_browse_articles_legacy",
     "get_full_article",
     "phrase_in_text",
     "rerank_passages",

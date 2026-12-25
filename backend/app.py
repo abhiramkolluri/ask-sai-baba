@@ -17,7 +17,7 @@ import hashlib
 import requests
 
 from openai import OpenAI
-from weaviate_client import get_client, init_schema
+from db import get_client, init_schema
 from search import (
     openai_client,
     check_vector_store_health,
@@ -36,7 +36,7 @@ from persistence import (
 )
 from chat import handle_user_query
 from group_files import FileStore, GroupFiles
-from groups import Groups, GroupError, WeaviateRepo, normalise_username, USERNAME_RE
+from groups import Groups, GroupError, DatabaseRepo, normalise_username, USERNAME_RE
 
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -75,28 +75,9 @@ cors = CORS(app, resources={
     }
 })
 
-# Initialize Weaviate schema and client
-print("Initializing Weaviate schema...")
 init_schema()
 
-# Migrate: add highlights_json property to SavedDiscourse if missing
-try:
-    _client = get_client()
-    if _client and _client.collections.exists("SavedDiscourse"):
-        import weaviate.classes.config as wcd
-        saved_col = _client.collections.get("SavedDiscourse")
-        existing_props = {p.name for p in saved_col.config.get().properties}
-        if "highlights_json" not in existing_props:
-            saved_col.config.add_property(
-                wcd.Property(name="highlights_json", data_type=wcd.DataType.TEXT)
-            )
-            print("Added 'highlights_json' property to SavedDiscourse collection")
-except Exception as e:
-    print(f"Migration warning (non-fatal): {e}")
-
-weaviate_client = get_client()
-
-groups_api = Groups(WeaviateRepo(get_client), on_invite=lambda *a: send_group_invite_email(*a))
+groups_api = Groups(DatabaseRepo(get_client), on_invite=lambda *a: send_group_invite_email(*a))
 group_files = GroupFiles(groups_api, FileStore())
 
 
@@ -114,7 +95,7 @@ vector_store_healthy = check_vector_store_health()
 if vector_store_healthy:
     print("✅ Vector store is healthy and ready for searches")
 else:
-    print("⚠️  Vector store health check failed - Weaviate may not be responsive.")
+    print("⚠️  Vector store health check failed - the database may not be responsive.")
 
 def verify_google_token(token):
     try:
@@ -203,8 +184,26 @@ def get_base_url():
 
     return "http://localhost:8000"
 
+def mail_configured():
+    return bool(os.getenv("RESEND_API_KEY") or (app.config.get('MAIL_USERNAME') and app.config.get('MAIL_PASSWORD')))
+
+
+def deliver(msg):
+    """Send through Resend's web API when RESEND_API_KEY is set, because Railway blocks
+    mail servers on its cheaper plans; otherwise through the MAIL_* server.
+    RESEND_FROM must be an address on a domain verified in Resend."""
+    key = os.getenv("RESEND_API_KEY")
+    if not key:
+        return mail.send(msg)
+    reply = requests.post("https://api.resend.com/emails", timeout=15, headers={"Authorization": f"Bearer {key}"}, json={
+        "from": os.getenv("RESEND_FROM", "Ask Sai Vidya <noreply@asksaividya.com>"), "to": list(msg.recipients),
+        "subject": msg.subject, "text": msg.body, "html": msg.html})
+    if not reply.ok:
+        raise RuntimeError(f"Resend refused the email ({reply.status_code}): {reply.text[:200]}")
+
+
 def send_reset_email(email, token):
-    if not app.config.get('MAIL_USERNAME') or not app.config.get('MAIL_PASSWORD'):
+    if not mail_configured():
         app.logger.error("Password reset email config missing: MAIL_USERNAME/MAIL_PASSWORD")
         return False
 
@@ -231,7 +230,7 @@ def send_reset_email(email, token):
             </html>
             """
         )
-        mail.send(msg)
+        deliver(msg)
         return True
     except Exception as e:
         app.logger.error(f"Error sending password reset email: {e}")
@@ -311,7 +310,7 @@ def _group_invite_message(to_email, group, inviter, invitee):
 def send_group_invite_email(to_email, group, inviter, invitee):
     """Email a new study-group invitee. Runs in a background thread so a slow
     or failing SMTP server never delays or fails the invite itself."""
-    if not app.config.get('MAIL_USERNAME') or not app.config.get('MAIL_PASSWORD'):
+    if not mail_configured():
         app.logger.warning("Group invite email skipped: MAIL_USERNAME/MAIL_PASSWORD not set")
         return False
     subject, text, html = _group_invite_message(to_email, group, inviter, invitee)
@@ -319,7 +318,7 @@ def send_group_invite_email(to_email, group, inviter, invitee):
     def _send():
         with app.app_context():
             try:
-                mail.send(Message(subject=subject, recipients=[to_email], body=text, html=html))
+                deliver(Message(subject=subject, recipients=[to_email], body=text, html=html))
                 app.logger.info("Group invite email sent for group %s", group.get("id"))
             except Exception as e:  # noqa: BLE001
                 app.logger.error(f"Error sending group invite email: {e}")
@@ -521,7 +520,7 @@ def register():
         return jsonify({'error': 'Password is required'}), 400
 
     try:
-        from weaviate.classes.query import Filter
+        from db import Filter
 
         client = get_client()
         users_col = client.collections.get("UserAccount")
@@ -559,7 +558,7 @@ def login():
         return jsonify({'message': 'Email and password are required'}), 400
 
     try:
-        from weaviate.classes.query import Filter
+        from db import Filter
 
         client = get_client()
         users_col = client.collections.get("UserAccount")
@@ -600,7 +599,7 @@ def request_password_reset():
         return jsonify({'error': 'Email is required'}), 400
 
     try:
-        from weaviate.classes.query import Filter
+        from db import Filter
 
         client = get_client()
         users_col = client.collections.get("UserAccount")
@@ -642,7 +641,7 @@ def verify_reset_token():
         return jsonify({'valid': False, 'error': 'Token is required'}), 400
 
     try:
-        from weaviate.classes.query import Filter
+        from db import Filter
 
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         client = get_client()
@@ -684,7 +683,7 @@ def confirm_password_reset():
         return jsonify({'error': 'Password must be at least 6 characters long'}), 400
 
     try:
-        from weaviate.classes.query import Filter
+        from db import Filter
 
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         client = get_client()
@@ -757,7 +756,7 @@ def search_endpoint():
         # Optional caller-supplied scope, e.g. the Collections UI searching
         # inside one book: {"book": "Prema Vahini"}. Validated inside
         # search_browse via the router's own _validate_filters, so a client
-        # cannot compose arbitrary Weaviate filters. Body-only addition on an
+        # cannot compose arbitrary database filters. Body-only addition on an
         # existing route — no OpenAPI/API Gateway resync needed.
         scope_filters = request.json.get('filters')
         if not isinstance(scope_filters, dict):
@@ -1138,7 +1137,7 @@ def get_saved_discourses(user_email):
 
         client = get_client()
         saved_col = client.collections.get("SavedDiscourse")
-        from weaviate.classes.query import Filter, Sort
+        from db import Filter, Sort
 
         response = saved_col.query.fetch_objects(
             filters=Filter.by_property("user_email").equal(user_email),
@@ -1314,7 +1313,7 @@ def get_user_chats(user_email):
 
         client = get_client()
         chat_threads = client.collections.get("ChatThread")
-        from weaviate.classes.query import Filter, Sort
+        from db import Filter, Sort
 
         response = chat_threads.query.fetch_objects(
             filters=Filter.by_property("user_email").equal(request_user_email),
@@ -1799,7 +1798,7 @@ def get_conversation_history():
 
         client = get_client()
         conv_col = client.collections.get("Conversation")
-        from weaviate.classes.query import Filter
+        from db import Filter
         response = conv_col.query.fetch_objects(
             filters=Filter.by_property("session_id").equal(session_id),
             limit=1

@@ -38,7 +38,7 @@ from .retrieval import phrase_in_text, search_passages_keyword
 def keyword_search(term, limit=5, filters=None):
     """Lexically search the corpus for `term`.
 
-    `filters` is an optional prebuilt Weaviate filter narrowing the search — the
+    `filters` is an optional prebuilt the database filter narrowing the search — the
     Collections UI passes one to keep a within-collection search inside its own
     book. Without it this route would answer a scoped search from the whole
     corpus, which is the common case here: a bare one-word query is exactly what
@@ -52,7 +52,7 @@ def keyword_search(term, limit=5, filters=None):
     shape the semantic route emits — format_docs, follow-up grounding and the
     frontend cards all just work.
 
-    Raises PipelineServiceError (from search_passages_keyword) when Weaviate is
+    Raises PipelineServiceError (from search_passages_keyword) when the database is
     unreachable; the caller distinguishes that from an empty corpus match.
     """
     candidates = search_passages_keyword(term, overfetch=KEYWORD_OVERFETCH, filters=filters)
