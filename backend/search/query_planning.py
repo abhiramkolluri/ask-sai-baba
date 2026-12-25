@@ -630,6 +630,12 @@ def _validate_filters(raw, catalog=None, message=""):
         if value:
             filters[prop] = value
 
+    if raw.get("topic") and not message:   # sent by the Collections page, never by the router
+        from .collections_index import known_topic
+        topic = known_topic(raw["topic"])
+        # An unknown topic matches nothing, rather than quietly searching everything.
+        filters["topic"] = topic or str(raw["topic"])
+
     # "the Gita" / "Bhagavad Gita" is the scripture Swami COMMENTS ON; "Gita
     # Vahini" is his own book about it. The router conflates them — the prompt
     # says so explicitly and it still filtered "what does the Gita teach about

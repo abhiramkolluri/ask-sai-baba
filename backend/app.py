@@ -29,12 +29,16 @@ from search import (
     canonical_book,
     get_collections_index,
     list_collection_chapters,
+    known_topic,
 )
 from persistence import (
     load_conversation_history,
     clear_conversation_memory,
 )
 from chat import handle_user_query
+from docexport import (FORMATS as EXPORT_FORMATS, OutlineError, SourceError, generate_outline, resolve_sources,
+                       validate_outline)
+from docexport.citation import format_attribution
 from group_files import FileStore, GroupFiles
 from groups import Groups, GroupError, DatabaseRepo, normalise_username, USERNAME_RE
 
@@ -1041,7 +1045,8 @@ def get_collection_chapters():
     """Discourses in reading order, metadata only.
 
     Query params (all optional): book (canonical or any casing), volume (int,
-    Sathya Sai Speaks), year (int, year-based series). Without book, the whole
+    Sathya Sai Speaks), year (int, year-based series), topic (one of the index's
+    `topics`, across every collection). Without book or topic, the whole
     corpus is returned as lean title rows — this powers the Collections search
     bar client-side. Identifiers go in the query string — never path segments —
     so names with spaces/apostrophes survive the API Gateway proxy unmangled.
@@ -1052,6 +1057,7 @@ def get_collection_chapters():
         canon = canonical_book(book)
         if not canon:
             return jsonify({'error': f'Unknown book: {book}'}), 404
+    topic = (request.args.get('topic') or '').strip()
     try:
         volume = int(request.args['volume']) if 'volume' in request.args else None
         year = int(request.args['year']) if 'year' in request.args else None
@@ -1059,11 +1065,16 @@ def get_collection_chapters():
         return jsonify({'error': 'volume and year must be integers'}), 400
     undated = request.args.get('undated') in ('1', 'true')
     try:
-        chapters = list_collection_chapters(canon, volume=volume, year=year, undated=undated)
+        if topic and not known_topic(topic):
+            return jsonify({'error': f'Unknown topic: {topic}'}), 404
+        topic = known_topic(topic) if topic else None
+        chapters = list_collection_chapters(canon, volume=volume, year=year, undated=undated,
+                                            topic=topic)
         return jsonify({
             'book': canon,
             'volume': volume,
             'year': year,
+            'topic': topic,
             'count': len(chapters),
             'chapters': chapters,
         })
@@ -1853,6 +1864,98 @@ def submit_feedback():
         return jsonify({'message': 'Feedback submitted successfully'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+# ---------------------------------------------------------------------------
+# Document export (PowerPoint / Word) — see docexport/__init__.py
+#
+# Two steps, so the outline can be edited in between:
+#   POST /export/outline  {sources, format, title?, audience?, topic?} -> {outline, sources}
+#   POST /export/render   {sources, format, outline, filename?}      -> {filename, mime, data_base64}
+# Both read the sources from the library again; quote text is never taken from the client.
+# ---------------------------------------------------------------------------
+
+def _public_source(src):
+    return {
+        'id': src['id'],
+        'title': src.get('title', ''),
+        'attribution': format_attribution(src),
+        'quotes': src.get('quotes', []),
+        'quote_verified': bool(src.get('quote_verified')),
+        'link': src.get('link', ''),
+        'book': src.get('book', ''),
+        'volume': src.get('volume'),
+        'chapter_index': src.get('chapter_index'),
+        'year': src.get('year'),
+        'date': src.get('date', ''),
+        'article_id': src.get('article_id', ''),
+    }
+
+
+def _export_body():
+    if not request.is_json or not isinstance(request.json, dict):
+        raise SourceError('Request must contain JSON data')
+    fmt = (request.json.get('format') or '').lower()
+    if fmt not in EXPORT_FORMATS:
+        raise SourceError("format must be 'pptx' or 'docx'")
+    return request.json, fmt
+
+
+def _handle_export_outline(user_email):
+    try:
+        body, fmt = _export_body()
+        sources = resolve_sources(body.get('sources'), user_email)
+        outline = generate_outline(
+            sources, fmt,
+            title=body.get('title'), audience=body.get('audience'), topic=body.get('topic'))
+        return jsonify({'format': fmt, 'outline': outline,
+                        'sources': [_public_source(s) for s in sources]})
+    except SourceError as e:
+        return jsonify({'error': str(e)}), 400
+    except OutlineError as e:
+        return jsonify({'error': str(e)}), 502
+    except Exception as e:
+        logging.error(f"/export/outline failed: {e}")
+        return jsonify({'error': 'Could not build an outline'}), 500
+
+
+def _safe_filename(name, fmt):
+    import re as _re
+    base = _re.sub(r'[^A-Za-z0-9 _.-]+', '', name or '').strip().replace(' ', '_')[:80]
+    return f"{base or 'ask-sai-vidya'}.{fmt}"
+
+
+def _handle_export_render(user_email):
+    import base64
+    try:
+        body, fmt = _export_body()
+        sources = resolve_sources(body.get('sources'), user_email)
+        outline = validate_outline(body.get('outline'), [s['id'] for s in sources])
+        data = EXPORT_FORMATS[fmt]['render'](outline, sources)
+        return jsonify({
+            'filename': _safe_filename(body.get('filename') or outline['title'], fmt),
+            'mime': EXPORT_FORMATS[fmt]['mime'],
+            'data_base64': base64.b64encode(data).decode('ascii'),
+        })
+    except (SourceError, OutlineError) as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        logging.error(f"/export/render failed: {e}")
+        return jsonify({'error': 'Could not render the file'}), 500
+
+
+@app.route('/export/outline', methods=['POST'])
+@require_auth
+def export_outline():
+    """Draft a cited slide-deck/document outline from search results or saved discourses."""
+    return _handle_export_outline(get_user_email_from_request())
+
+
+@app.route('/export/render', methods=['POST'])
+@require_auth
+def export_render():
+    """Render an (optionally edited) outline to .pptx or .docx, returned base64-encoded."""
+    return _handle_export_render(get_user_email_from_request())
+
 
 if __name__ == '__main__':
     # When running directly, typically development mode

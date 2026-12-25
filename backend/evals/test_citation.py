@@ -8,9 +8,10 @@ from dotenv import load_dotenv; load_dotenv()
 
 import db
 from search.citation import citation_fields
-from search.collections_index import get_collections_index, list_collection_chapters
+from search.collections_index import get_collections_index, known_topic, list_collection_chapters
 from search.listing import build_article_filter, list_discourses
-from search.retrieval import fetch_passages_by_ids, get_full_article, phrase_in_text, search_exact, search_passages_keyword
+from search.retrieval import (build_passage_filter, fetch_passages_by_ids, get_full_article, phrase_in_text, search_exact,
+                              search_passages, search_passages_keyword)
 
 fails = []
 def check(name, ok):
@@ -43,6 +44,15 @@ check("Prema Vahini parts are in order", parts == [" 1", " 2", "3a", "3b", " 4",
 preface = list_collection_chapters("Gita Vahini")[0]
 check("a preface comes first and has no number", preface["title"] == "Preface" and preface["chapter_index"] is None)
 check("SSSIO texts are listed", [e["count"] for e in index["sections"]["sssio"]] == [11, 1])
+
+topics = index["topics"]
+top = topics[0]
+on_topic = list_collection_chapters(topic=top["name"])
+check("a topic lists exactly its talks", len(on_topic) == top["count"] and all(top["name"] in c["topics"] for c in on_topic))
+check("topics are matched in any case, and only whole", known_topic(top["name"].upper()) == top["name"] and known_topic(top["name"][:-1]) is None)
+inside = search_passages("God", 20, filters=build_passage_filter({"topic": top["name"]}))
+check("a search inside a topic stays inside it", inside and {h["article_id"] for h in inside} <= {c["id"] for c in on_topic})
+check("an unknown topic finds nothing", not search_passages("God", 5, filters=build_passage_filter({"topic": "no such topic"})))
 
 hits = search_passages_keyword("karma", 10)
 check("keyword search", len(hits) == 10 and all("karma" in (h["content"] + h["title"]).lower() for h in hits))

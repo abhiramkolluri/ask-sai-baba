@@ -70,6 +70,8 @@ def build_article_filter(filters: Dict[str, Any]):
     for prop in ("location", "occasion"):
         if filters.get(prop):
             clauses.append(Filter.by_property(prop).contains_all(filters[prop].split()))
+    if filters.get("topic"):
+        clauses.append(Filter.by_property("tags").has(filters["topic"]))
     if not clauses:
         return None
     combined = clauses[0]
